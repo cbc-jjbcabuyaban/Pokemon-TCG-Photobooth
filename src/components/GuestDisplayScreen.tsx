@@ -24,10 +24,29 @@ import {
   Radio,
   Image as ImageIcon,
   Palette,
-  CloudSun
+  CloudSun,
+  SwitchCamera,
+  CameraOff
 } from 'lucide-react';
 
 type BgTheme = 'sky_meadow' | '8bit_overworld' | 'arena';
+
+/** Which camera this screen uses. "off" = mirror only: no camera, never takes photos. */
+type CameraMode = 'front' | 'back' | 'off';
+const CAMERA_MODES: CameraMode[] = ['front', 'back', 'off'];
+const CAMERA_MODE_LABELS: Record<CameraMode, string> = { front: 'FRONT', back: 'BACK', off: 'CAM OFF' };
+const CAMERA_MODE_KEY = 'pokebooth_display_camera';
+
+function initialCameraMode(): CameraMode {
+  if (typeof window === 'undefined') return 'front';
+  const fromUrl = new URLSearchParams(window.location.search).get('camera');
+  if (fromUrl === 'front' || fromUrl === 'back' || fromUrl === 'off') return fromUrl;
+  try {
+    const saved = localStorage.getItem(CAMERA_MODE_KEY);
+    if (saved === 'front' || saved === 'back' || saved === 'off') return saved;
+  } catch {}
+  return 'front';
+}
 const BG_THEMES: BgTheme[] = ['sky_meadow', '8bit_overworld', 'arena'];
 const BG_THEME_LABELS: Record<BgTheme, string> = { sky_meadow: 'SKY', '8bit_overworld': '8-BIT', arena: 'ARENA' };
 
@@ -162,7 +181,10 @@ export const GuestDisplayScreen: React.FC = () => {
   const [isSynced, setIsSynced] = useState<boolean>(false);
   const [showControls, setShowControls] = useState<boolean>(true);
   // Guest camera: why it isn't running (shown on screen), and a counter to retry it
-  const [cameraStatus, setCameraStatus] = useState<{ state: 'starting' | 'ready' | 'error'; message?: string }>({ state: 'starting' });
+  const [cameraStatus, setCameraStatus] = useState<{ state: 'starting' | 'ready' | 'error' | 'off'; message?: string }>({ state: 'starting' });
+  const [cameraMode, setCameraMode] = useState<CameraMode>(initialCameraMode);
+  const cameraModeRef = useRef<CameraMode>(cameraMode);
+  cameraModeRef.current = cameraMode;
   const [cameraAttempt, setCameraAttempt] = useState(0);
   const [captureNotice, setCaptureNotice] = useState<string | null>(null);
   const [bgTheme, setBgTheme] = useState<BgTheme>('sky_meadow');
@@ -178,6 +200,8 @@ export const GuestDisplayScreen: React.FC = () => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const celebrationTimeoutRef = useRef<any>(null);
+  // Clears a countdown that stops getting ticks (e.g. a late message from a second operator screen)
+  const countdownWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [cardDisplaySize, setCardDisplaySize] = useState<{ width: number; height: number }>({
     width: 520,
@@ -348,6 +372,12 @@ export const GuestDisplayScreen: React.FC = () => {
     };
 
     async function initCamera() {
+      if (cameraMode === 'off') {
+        // Mirror-only screen: no camera
+        if (videoRef.current) videoRef.current.srcObject = null;
+        setCameraStatus({ state: 'off' });
+        return;
+      }
       setCameraStatus({ state: 'starting' });
       if (!navigator.mediaDevices?.getUserMedia) {
         setCameraStatus({
@@ -359,14 +389,22 @@ export const GuestDisplayScreen: React.FC = () => {
       try {
         try {
           stream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 1920 }, height: { ideal: 1080 }, facingMode: 'user' },
+            video: {
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+              // phones/tablets: front = selfie camera, back = main camera
+              facingMode: { ideal: cameraMode === 'back' ? 'environment' : 'user' }
+            },
             audio: false
           });
         } catch (err) {
           const name = (err as { name?: string })?.name;
           if (name === 'NotAllowedError' || name === 'SecurityError') throw err;
-          // Some cameras reject the preferred settings: fall back to any camera
-          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          // Some cameras reject the preferred resolution: keep the chosen side, any size
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: cameraMode === 'back' ? 'environment' : 'user' } },
+            audio: false
+          });
         }
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -392,7 +430,17 @@ export const GuestDisplayScreen: React.FC = () => {
       cancelled = true;
       if (stream) stream.getTracks().forEach((t) => t.stop());
     };
-  }, [cameraAttempt]);
+  }, [cameraAttempt, cameraMode]);
+
+  const cycleCameraMode = useCallback(() => {
+    setCameraMode((prev) => {
+      const next = CAMERA_MODES[(CAMERA_MODES.indexOf(prev) + 1) % CAMERA_MODES.length];
+      try {
+        localStorage.setItem(CAMERA_MODE_KEY, next);
+      } catch {}
+      return next;
+    });
+  }, []);
 
   // Listen to sync messages from the operator window
   useEffect(() => {
@@ -435,6 +483,12 @@ export const GuestDisplayScreen: React.FC = () => {
       } else if (msg.type === 'START_COUNTDOWN' && msg.payload) {
         const secs = msg.payload.countdownSeconds ?? 3;
         setCardState((prev) => ({ ...prev, countdownSeconds: secs }));
+        // Ticks come every second and the flash follows 0 within half a second;
+        // if nothing arrives for 2.5 s the countdown is over, so never leave it stuck.
+        if (countdownWatchdogRef.current) clearTimeout(countdownWatchdogRef.current);
+        countdownWatchdogRef.current = setTimeout(() => {
+          setCardState((prev) => ({ ...prev, countdownSeconds: null }));
+        }, 2500);
         if (soundEnabled) {
           const toneFreq = secs === 0 ? 1318.5 : secs === 1 ? 1046.5 : 587.33;
           playTone(toneFreq, secs === 0 ? 0.22 : 0.16);
@@ -463,6 +517,8 @@ export const GuestDisplayScreen: React.FC = () => {
           setCompletedCard(null);
         }, 12000);
       } else if (msg.type === 'CAPTURE_FROM_GUEST') {
+        // Mirror-only screens never take photos; the camera screen does
+        if (cameraModeRef.current === 'off') return;
         const videoEl =
           videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0
             ? videoRef.current
@@ -474,7 +530,8 @@ export const GuestDisplayScreen: React.FC = () => {
           setCaptureNotice('No photo taken: the camera is not available on this screen.');
           setTimeout(() => setCaptureNotice(null), 5000);
         } else {
-          const state = cardStateRef.current;
+          // Only the front (selfie) camera is mirrored; the back camera shows the scene as-is
+          const state = { ...cardStateRef.current, isMirrorMode: cameraModeRef.current === 'front' && cardStateRef.current.isMirrorMode };
           const vWidth = videoEl.videoWidth || 1280;
           const vHeight = videoEl.videoHeight || 720;
 
@@ -586,7 +643,7 @@ export const GuestDisplayScreen: React.FC = () => {
           lastDraw = now;
           renderCardToCanvas(
             ctx,
-            { ...cs, isLiveViewActive: live },
+            { ...cs, isLiveViewActive: live, isMirrorMode: cameraModeRef.current === 'front' && cs.isMirrorMode },
             currentTemplateRef.current,
             photoSaved ? null : photoImageRef.current,
             videoEl
@@ -687,6 +744,21 @@ export const GuestDisplayScreen: React.FC = () => {
             </span>
           </button>
           )}
+
+          {/* Camera selection for this screen: Front / Back / Off (mirror only) */}
+          <button
+            type="button"
+            onClick={cycleCameraMode}
+            className={`h-8 sm:h-9 px-2 sm:px-3 rounded-xl border-2 flex items-center gap-1.5 transition-colors cursor-pointer shadow ${
+              cameraMode === 'off'
+                ? 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-500 text-zinc-300'
+                : 'bg-sky-900/80 hover:bg-sky-800 border-sky-400 text-sky-100'
+            }`}
+            title="Camera on this screen: Front, Back, or Off (mirror only, never takes photos)"
+          >
+            {cameraMode === 'off' ? <CameraOff className="w-3.5 h-3.5" /> : <SwitchCamera className="w-3.5 h-3.5" />}
+            <span className="text-[9px] sm:text-[10px] font-pixel">{CAMERA_MODE_LABELS[cameraMode]}</span>
+          </button>
 
           {/* Theme Mode Toggle (8-Bit Overworld vs Dark Stadium Arena) */}
           <button
