@@ -271,9 +271,10 @@ function drawEventLogo(ctx: CanvasRenderingContext2D, cardState: CardState, temp
     h = a.maxHeight * scale;
     w = (h * img.naturalWidth) / img.naturalHeight;
   }
-  // centred on the anchor, but never past the card's right edge
-  const x = Math.min(CARD_WIDTH_PX - 26 - w, a.cx - w / 2);
-  const y = a.cy - h / 2;
+  // centred on the layout's spot, moved by the operator's offsets, always kept on the card
+  const margin = 16;
+  const x = Math.max(margin, Math.min(CARD_WIDTH_PX - margin - w, a.cx - w / 2 + (cardState.eventLogoOffsetX ?? 0)));
+  const y = Math.max(margin, Math.min(CARD_HEIGHT_PX - margin - h, a.cy - h / 2 + (cardState.eventLogoOffsetY ?? 0)));
   ctx.save();
   ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
   ctx.shadowBlur = 10;

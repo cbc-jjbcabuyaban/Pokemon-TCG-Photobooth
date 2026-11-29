@@ -365,6 +365,59 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
                           {Math.round((cardState.eventLogoScale ?? 1) * 100)}%
                         </span>
                       </div>
+                      {/* Placement: move from the layout's right-middle spot; the card keeps it in bounds */}
+                      <div className="flex items-center gap-3">
+                        <label htmlFor="event-logo-x" className="text-xs text-zinc-400 w-8" title="Move left or right">
+                          ↔
+                        </label>
+                        <input
+                          id="event-logo-x"
+                          type="range"
+                          min={-500}
+                          max={250}
+                          step={2}
+                          value={cardState.eventLogoOffsetX ?? 0}
+                          onChange={(e) => onUpdateState({ eventLogoOffsetX: parseInt(e.target.value, 10) })}
+                          aria-label="Move logo left or right"
+                          className="flex-1 accent-amber-400 cursor-pointer"
+                        />
+                        <span className="text-[11px] font-mono tabular-nums text-zinc-500 w-10 text-right">
+                          {(cardState.eventLogoOffsetX ?? 0) > 0 ? '+' : ''}
+                          {cardState.eventLogoOffsetX ?? 0}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <label htmlFor="event-logo-y" className="text-xs text-zinc-400 w-8" title="Move up or down">
+                          ↕
+                        </label>
+                        <input
+                          id="event-logo-y"
+                          type="range"
+                          min={-500}
+                          max={500}
+                          step={2}
+                          value={cardState.eventLogoOffsetY ?? 0}
+                          onChange={(e) => onUpdateState({ eventLogoOffsetY: parseInt(e.target.value, 10) })}
+                          aria-label="Move logo up or down"
+                          className="flex-1 accent-amber-400 cursor-pointer"
+                        />
+                        <span className="text-[11px] font-mono tabular-nums text-zinc-500 w-10 text-right">
+                          {(cardState.eventLogoOffsetY ?? 0) > 0 ? '+' : ''}
+                          {cardState.eventLogoOffsetY ?? 0}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                        <span>↔ left / right · ↕ up / down</span>
+                        {((cardState.eventLogoOffsetX ?? 0) !== 0 || (cardState.eventLogoOffsetY ?? 0) !== 0) && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateState({ eventLogoOffsetX: 0, eventLogoOffsetY: 0 })}
+                            className="text-amber-400 hover:text-amber-300 cursor-pointer"
+                          >
+                            Reset position
+                          </button>
+                        )}
+                      </div>
                     </>
                   )}
                   {onUploadEventLogo && (

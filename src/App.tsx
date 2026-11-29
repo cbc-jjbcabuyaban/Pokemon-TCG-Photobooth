@@ -132,6 +132,8 @@ export default function App() {
     eventLogoUrl: null,
     showEventLogo: (typeof window !== 'undefined' ? localStorage.getItem('pokebooth_event_logo_show') : null) !== 'false',
     eventLogoScale: Number((typeof window !== 'undefined' ? localStorage.getItem('pokebooth_event_logo_scale') : null) || 1),
+    eventLogoOffsetX: Number((typeof window !== 'undefined' ? localStorage.getItem('pokebooth_event_logo_x') : null) || 0),
+    eventLogoOffsetY: Number((typeof window !== 'undefined' ? localStorage.getItem('pokebooth_event_logo_y') : null) || 0),
     photoUrl: null,
     photoFilename: null,
     photoTransform: {
@@ -488,6 +490,12 @@ export default function App() {
       }
       if (partial.eventLogoScale !== undefined) {
         localStorage.setItem('pokebooth_event_logo_scale', String(partial.eventLogoScale));
+      }
+      if (partial.eventLogoOffsetX !== undefined) {
+        localStorage.setItem('pokebooth_event_logo_x', String(partial.eventLogoOffsetX));
+      }
+      if (partial.eventLogoOffsetY !== undefined) {
+        localStorage.setItem('pokebooth_event_logo_y', String(partial.eventLogoOffsetY));
       }
     } catch {}
     setCardState((prev) => ({ ...prev, ...partial }));

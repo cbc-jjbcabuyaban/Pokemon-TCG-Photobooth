@@ -100,6 +100,8 @@ export interface CardState {
   eventLogoUrl?: string | null; // optional event/couple logo placed right-middle on the card
   showEventLogo?: boolean; // default true when a logo is set
   eventLogoScale?: number; // 0.5 - 1.5, default 1
+  eventLogoOffsetX?: number; // card px from the layout's logo spot; + = right
+  eventLogoOffsetY?: number; // card px from the layout's logo spot; + = down
   photoUrl: string | null;
   photoFilename: string | null;
   photoTransform: PhotoTransform;
