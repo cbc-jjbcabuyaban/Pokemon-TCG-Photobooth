@@ -1097,31 +1097,38 @@ export default function App() {
     });
   }, [cardState, currentTemplate]);
 
-  // Subscribe to messages from secondary screen (PING, GUEST_TRIGGER_SNAP)
+  // Latest values for the sync listener below, so it can stay subscribed once
+  // instead of reconnecting on every state change.
+  const syncRefs = useRef({ cardState, currentTemplate, handleStartCountdown, loadImage });
+  syncRefs.current = { cardState, currentTemplate, handleStartCountdown, loadImage };
+
+  // Subscribe once to messages from the guest screen (PING, GUEST_TRIGGER_SNAP, GUEST_PHOTO_CAPTURED)
   useEffect(() => {
     const unsubscribe = subscribeDisplaySync((msg) => {
+      const r = syncRefs.current;
       if (msg.type === 'PING') {
+        // A guest screen just opened: answer and send the current card straight away
         setIsGuestScreenConnected(true);
         broadcastDisplayMessage('PONG');
         broadcastDisplayMessage('SYNC_STATE', {
-          cardState,
-          template: currentTemplate,
-          photoUrl: cardState.photoUrl
+          cardState: r.cardState,
+          template: r.currentTemplate,
+          photoUrl: r.cardState.photoUrl
         });
       } else if (msg.type === 'PONG') {
         setIsGuestScreenConnected(true);
       } else if (msg.type === 'GUEST_TRIGGER_SNAP') {
-        handleStartCountdown(3);
+        r.handleStartCountdown(3);
       } else if (msg.type === 'GUEST_PHOTO_CAPTURED' && msg.payload?.photoUrl) {
-        loadImage(msg.payload.photoUrl, msg.payload.filename || undefined);
+        r.loadImage(msg.payload.photoUrl, msg.payload.filename || undefined);
       }
     });
 
-    // Check if secondary display is already open
+    // Check if a guest screen is already open
     broadcastDisplayMessage('PING');
 
     return () => unsubscribe();
-  }, [cardState, currentTemplate, handleStartCountdown, loadImage]);
+  }, []);
 
   const handleTriggerPiP = useCallback(async () => {
     try {

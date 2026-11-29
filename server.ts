@@ -274,11 +274,13 @@ app.get('/api/photos/stream', (req: Request, res: Response) => {
 // -------------------------------------------------------------
 // DISPLAY SYNCHRONIZATION (CROSS-WINDOW & CROSS-DEVICE)
 // -------------------------------------------------------------
+// Only the latest card state is kept for newly opened screens. One-off events
+// (countdown ticks, flash, ping/pong) are relayed live but never replayed later.
 let latestSyncMessage: any = null;
 const syncSseClients: Response[] = [];
 
 function notifySyncClients(message: any) {
-  latestSyncMessage = message;
+  if (message.type === 'SYNC_STATE') latestSyncMessage = message;
   const data = `data: ${JSON.stringify(message)}\n\n`;
   for (let i = syncSseClients.length - 1; i >= 0; i--) {
     try {
@@ -288,6 +290,19 @@ function notifySyncClients(message: any) {
     }
   }
 }
+
+// Keep idle SSE connections open (some browsers and proxies drop silent streams)
+setInterval(() => {
+  for (const list of [syncSseClients, sseClients]) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      try {
+        list[i].write(': keepalive\n\n');
+      } catch {
+        list.splice(i, 1);
+      }
+    }
+  }
+}, 20000);
 
 // Get current display sync state
 app.get('/api/sync/state', (_req: Request, res: Response) => {

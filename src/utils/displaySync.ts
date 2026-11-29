@@ -19,6 +19,8 @@ export type DisplaySyncMessageType =
 
 export interface DisplaySyncMessage {
   id?: string;
+  /** Page that sent the message; a page ignores its own messages when they echo back. */
+  sender?: string;
   type: DisplaySyncMessageType;
   timestamp: number;
   payload?: {
@@ -36,10 +38,18 @@ export interface DisplaySyncMessage {
 const CHANNEL_NAME = 'pokebooth_display_sync';
 const STORAGE_KEY = 'pokebooth_display_sync_event';
 
+/** Card-state updates are merged and sent at most this often; the newest state always wins. */
+const STATE_INTERVAL_MS = 80;
+/** Embedded images larger than this are never sent between screens. */
+const MAX_INLINE_IMAGE_CHARS = 200_000;
+
+const SENDER_ID = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
 let broadcastChannel: BroadcastChannel | null = null;
-let lastServerPostTime = 0;
-let pendingPostTimeout: any = null;
 let messageCounter = 0;
+let lastStateSentAt = 0;
+let pendingState: DisplaySyncMessage | null = null;
+let pendingStateTimer: ReturnType<typeof setTimeout> | null = null;
 const processedMessageIds = new Set<string>();
 
 function getBroadcastChannel(): BroadcastChannel | null {
@@ -54,44 +64,74 @@ function getBroadcastChannel(): BroadcastChannel | null {
   return broadcastChannel;
 }
 
+const isHeavyDataUrl = (value: unknown, limit = 0): boolean =>
+  typeof value === 'string' && value.startsWith('data:') && value.length > limit;
+
 /**
- * Sends message to server sync hub with throttling for rapid slider events
+ * Removes embedded image data from a message. Photos travel as file URLs
+ * (/incoming_photos/...), never as multi-megabyte data URLs: a capture is uploaded
+ * first and its URL follows a moment later. A removed photo is sent as `undefined`,
+ * which receivers treat as "keep the current photo", not "clear it".
  */
-function sendToServerHub(message: DisplaySyncMessage) {
-  if (typeof fetch === 'undefined') return;
-
-  // Immediate send for non-slider events (layout change, snapshot, countdown, flash, ping)
-  const isHighPriority = message.type !== 'SYNC_STATE' ||
-    (message.payload?.cardState?.templateId !== undefined);
-
-  const now = Date.now();
-  if (isHighPriority || now - lastServerPostTime > 50) {
-    if (pendingPostTimeout) {
-      clearTimeout(pendingPostTimeout);
-      pendingPostTimeout = null;
+function slimMessage(message: DisplaySyncMessage): DisplaySyncMessage {
+  const p = message.payload;
+  if (!p) return message;
+  const payload = { ...p };
+  if (isHeavyDataUrl(payload.photoUrl)) payload.photoUrl = undefined;
+  if (payload.cardState) {
+    const cs = { ...payload.cardState };
+    // undefined (not null) = "unchanged": receivers keep the photo they have
+    if (isHeavyDataUrl(cs.photoUrl)) cs.photoUrl = undefined as unknown as string | null;
+    if (cs.chromaKey && isHeavyDataUrl(cs.chromaKey.customBackgroundUrl, MAX_INLINE_IMAGE_CHARS)) {
+      cs.chromaKey = { ...cs.chromaKey, customBackgroundUrl: null };
     }
-    lastServerPostTime = now;
-    fetch('/api/sync/broadcast', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(message)
-    }).catch(() => {});
-  } else if (!pendingPostTimeout) {
-    // Trailing send for smooth slider dragging
-    pendingPostTimeout = setTimeout(() => {
-      pendingPostTimeout = null;
-      lastServerPostTime = Date.now();
-      fetch('/api/sync/broadcast', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(message)
-      }).catch(() => {});
-    }, 60);
+    payload.cardState = cs;
+  }
+  if (payload.renderedCard?.dataUrl) payload.renderedCard = { ...payload.renderedCard, dataUrl: undefined };
+  return { ...message, payload };
+}
+
+function postToServer(message: DisplaySyncMessage) {
+  if (typeof fetch === 'undefined') return;
+  fetch('/api/sync/broadcast', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(message)
+  }).catch(() => {});
+}
+
+/** Sends one message on all three paths: same-browser tabs, storage events, and the server (other devices). */
+function sendNow(message: DisplaySyncMessage) {
+  const channel = getBroadcastChannel();
+  if (channel) {
+    try {
+      channel.postMessage(message);
+    } catch {}
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(message));
+  } catch {}
+  postToServer(message);
+}
+
+function flushPendingState() {
+  if (pendingStateTimer) {
+    clearTimeout(pendingStateTimer);
+    pendingStateTimer = null;
+  }
+  if (pendingState) {
+    const msg = pendingState;
+    pendingState = null;
+    lastStateSentAt = Date.now();
+    sendNow(msg);
   }
 }
 
 /**
- * Broadcasts an event to all connected secondary windows/screens (Local + Server SSE)
+ * Broadcasts an event to all connected screens (local tabs + server SSE).
+ * SYNC_STATE is coalesced (latest state wins, at most every 80 ms) so typing or
+ * dragging sliders can't flood the screens. Other events go out immediately,
+ * after any pending state, so the order screens see stays correct.
  */
 export function broadcastDisplayMessage(
   type: DisplaySyncMessageType,
@@ -99,59 +139,33 @@ export function broadcastDisplayMessage(
 ) {
   messageCounter += 1;
   const now = Date.now();
-  const message: DisplaySyncMessage = {
+  const message = slimMessage({
     id: `${now}_${messageCounter}_${Math.random().toString(36).slice(2, 7)}`,
+    sender: SENDER_ID,
     type,
     timestamp: now,
     payload
-  };
+  });
 
-  // 1. Send via BroadcastChannel (0ms memory bus for same-origin tabs)
-  const channel = getBroadcastChannel();
-  if (channel) {
-    try {
-      channel.postMessage(message);
-    } catch {}
+  if (type === 'SYNC_STATE') {
+    pendingState = message;
+    const wait = STATE_INTERVAL_MS - (now - lastStateSentAt);
+    if (wait <= 0) {
+      flushPendingState();
+    } else if (!pendingStateTimer) {
+      pendingStateTimer = setTimeout(flushPendingState, wait);
+    }
+    return;
   }
 
-  // 2. Storage event fallback (cross-window on same partition)
-  try {
-    let sanitizedMessage = message;
-    const isHugePhotoDataUrl =
-      typeof message.payload?.photoUrl === 'string' &&
-      message.payload.photoUrl.startsWith('data:') &&
-      message.payload.photoUrl.length > 500000;
-
-    if (
-      isHugePhotoDataUrl ||
-      (message.payload?.renderedCard?.dataUrl && message.payload.renderedCard.dataUrl.length > 50000)
-    ) {
-      sanitizedMessage = {
-        ...message,
-        payload: {
-          ...message.payload,
-          ...(isHugePhotoDataUrl ? { photoUrl: undefined } : {}),
-          ...(message.payload?.renderedCard
-            ? {
-                renderedCard: {
-                  ...message.payload.renderedCard,
-                  dataUrl: undefined
-                }
-              }
-            : {})
-        }
-      };
-    }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitizedMessage));
-  } catch {}
-
-  // 3. Server-Sent Events Hub (bypasses Chrome iframe storage partitioning & works cross-device)
-  sendToServerHub(message);
+  flushPendingState();
+  sendNow(message);
 }
 
 /**
- * Subscribes to events from the main operator window or guest display
- * Listens on BroadcastChannel, localStorage, and Server SSE simultaneously
+ * Subscribes to events from the other screens.
+ * Listens on BroadcastChannel, localStorage and server SSE at once; duplicates
+ * (the same message arriving on several paths) and this page's own echoes are dropped.
  */
 export function subscribeDisplaySync(
   onMessage: (message: DisplaySyncMessage) => void
@@ -160,21 +174,18 @@ export function subscribeDisplaySync(
 
   const handleMessageSafe = (msg: DisplaySyncMessage) => {
     if (!msg || !msg.type) return;
+    if (msg.sender === SENDER_ID) return;
     const dedupeKey = msg.id || `${msg.type}_${msg.timestamp}`;
-    if (msg.type !== 'PING' && processedMessageIds.has(dedupeKey)) {
-      return;
-    }
-    if (msg.type !== 'PING') {
-      processedMessageIds.add(dedupeKey);
-      if (processedMessageIds.size > 200) {
-        const first = processedMessageIds.values().next().value;
-        if (first) processedMessageIds.delete(first);
-      }
+    if (processedMessageIds.has(dedupeKey)) return;
+    processedMessageIds.add(dedupeKey);
+    if (processedMessageIds.size > 300) {
+      const first = processedMessageIds.values().next().value;
+      if (first) processedMessageIds.delete(first);
     }
     onMessage(msg);
   };
 
-  // 1. BroadcastChannel listener
+  // 1. BroadcastChannel (other tabs in this browser)
   const channel = getBroadcastChannel();
   const handleChannelMessage = (event: MessageEvent) => {
     if (event.data && typeof event.data === 'object' && event.data.type) {
@@ -185,38 +196,27 @@ export function subscribeDisplaySync(
     channel.addEventListener('message', handleChannelMessage);
   }
 
-  // 2. Storage event listener
+  // 2. Storage events (fallback for browsers without BroadcastChannel)
   const handleStorageEvent = (event: StorageEvent) => {
     if (event.key === STORAGE_KEY && event.newValue) {
       try {
-        const parsed = JSON.parse(event.newValue) as DisplaySyncMessage;
-        handleMessageSafe(parsed);
+        handleMessageSafe(JSON.parse(event.newValue) as DisplaySyncMessage);
       } catch {}
     }
   };
   window.addEventListener('storage', handleStorageEvent);
 
-  // 3. Server-Sent Events listener (cross-origin / partitioned iframe bridge)
+  // 3. Server-Sent Events (other windows and other devices). The server sends the
+  //    latest card state on connect, so a newly opened screen is in sync at once.
   let eventSource: EventSource | null = null;
   try {
     eventSource = new EventSource('/api/sync/stream');
     eventSource.onmessage = (event) => {
       try {
-        const parsed = JSON.parse(event.data) as DisplaySyncMessage;
-        handleMessageSafe(parsed);
+        handleMessageSafe(JSON.parse(event.data) as DisplaySyncMessage);
       } catch {}
     };
   } catch {}
-
-  // 4. Initial state fetch from server (for instant hydration when opening 2nd window)
-  fetch('/api/sync/state')
-    .then((res) => (res.ok ? res.json() : null))
-    .then((data) => {
-      if (data?.message) {
-        handleMessageSafe(data.message);
-      }
-    })
-    .catch(() => {});
 
   return () => {
     if (channel) {

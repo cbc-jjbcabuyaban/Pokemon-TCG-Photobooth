@@ -438,13 +438,14 @@ export const GuestDisplayScreen: React.FC = () => {
           // Countdown and flash are driven only by START_COUNTDOWN / CANCEL_COUNTDOWN / FLASH,
           // so a state snapshot replayed to a freshly opened screen can't leave a stale
           // countdown stuck on top of the card.
-          const next = {
-            ...msg.payload.cardState,
-            countdownSeconds: cardStateRef.current.countdownSeconds,
-            isFlashing: cardStateRef.current.isFlashing
-          };
-          setCardState(next);
-          cardStateRef.current = next;
+          // Merged inside the state updater so a countdown that arrived a moment earlier
+          // (and hasn't rendered yet) is kept, not overwritten.
+          const incoming = msg.payload.cardState;
+          setCardState((prev) => {
+            const next = { ...incoming, countdownSeconds: prev.countdownSeconds, isFlashing: prev.isFlashing };
+            cardStateRef.current = next;
+            return next;
+          });
           setCompletedCard(null);
         }
         if (msg.payload.template) {
@@ -461,7 +462,8 @@ export const GuestDisplayScreen: React.FC = () => {
         const targetPhotoUrl = msg.payload.photoUrl !== undefined
           ? msg.payload.photoUrl
           : msg.payload.cardState?.photoUrl;
-        syncPhoto(targetPhotoUrl);
+        // undefined = photo unchanged (e.g. a capture still uploading); null = no photo
+        if (targetPhotoUrl !== undefined) syncPhoto(targetPhotoUrl);
       } else if (msg.type === 'START_COUNTDOWN' && msg.payload) {
         const secs = msg.payload.countdownSeconds ?? 3;
         setCardState((prev) => ({ ...prev, countdownSeconds: secs }));
@@ -575,25 +577,33 @@ export const GuestDisplayScreen: React.FC = () => {
     };
   }, [syncPhoto, soundEnabled]);
 
+  // Set when anything shown on the card changes, so the render loop redraws once
+  const cardDirtyRef = useRef(true);
+
   useEffect(() => {
     cardStateRef.current = cardState;
     currentTemplateRef.current = currentTemplate;
     photoImageRef.current = photoImage;
+    cardDirtyRef.current = true;
   }, [cardState, currentTemplate, photoImage]);
 
-  // Continuous 60 FPS Canvas Render Loop
+  // Card render loop: every frame while the live camera preview runs; otherwise only
+  // when something changed, plus a slow 4 fps refresh so images that finish loading appear.
   useEffect(() => {
     let animId: number;
+    let lastDraw = 0;
 
-    const renderLoop = () => {
+    const renderLoop = (now: number) => {
       const canvas = canvasRef.current;
       if (canvas) {
         const ctx = canvas.getContext('2d');
-        if (ctx) {
-          // Live camera preview when a real camera is running; otherwise the card shows
-          // the photo (or the default card art) instead of the simulated demo feed
-          const videoEl = videoRef.current && videoRef.current.readyState >= 2 ? videoRef.current : null;
-
+        // Live camera preview when a real camera is running; otherwise the card shows
+        // the photo (or the default card art) instead of the simulated demo feed
+        const videoEl = videoRef.current && videoRef.current.readyState >= 2 ? videoRef.current : null;
+        const live = Boolean(videoEl && cardStateRef.current.isLiveViewActive);
+        if (ctx && (live || cardDirtyRef.current || now - lastDraw > 250)) {
+          cardDirtyRef.current = false;
+          lastDraw = now;
           renderCardToCanvas(
             ctx,
             cardStateRef.current,
