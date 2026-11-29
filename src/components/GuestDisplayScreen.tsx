@@ -161,6 +161,10 @@ export const GuestDisplayScreen: React.FC = () => {
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [isSynced, setIsSynced] = useState<boolean>(false);
   const [showControls, setShowControls] = useState<boolean>(true);
+  // Guest camera: why it isn't running (shown on screen), and a counter to retry it
+  const [cameraStatus, setCameraStatus] = useState<{ state: 'starting' | 'ready' | 'error'; message?: string }>({ state: 'starting' });
+  const [cameraAttempt, setCameraAttempt] = useState(0);
+  const [captureNotice, setCaptureNotice] = useState<string | null>(null);
   const [bgTheme, setBgTheme] = useState<BgTheme>('sky_meadow');
   const [weatherMode, setWeatherMode] = useState<WeatherMode>('petals');
   const [isPortrait, setIsPortrait] = useState<boolean>(() => {
@@ -173,7 +177,6 @@ export const GuestDisplayScreen: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const simCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const celebrationTimeoutRef = useRef<any>(null);
 
   const [cardDisplaySize, setCardDisplaySize] = useState<{ width: number; height: number }>({
@@ -324,107 +327,69 @@ export const GuestDisplayScreen: React.FC = () => {
     img.src = url;
   }, []);
 
-  // Camera stream initiation for Guest Screen
+  // Camera stream for the guest screen. Tries the preferred 1080p front camera, then
+  // any camera; on failure shows the reason on screen instead of a fake feed.
   useEffect(() => {
     let stream: MediaStream | null = null;
-    let animId: number;
+    let cancelled = false;
+
+    const explain = (err: unknown): string => {
+      const name = (err as { name?: string })?.name || '';
+      if (name === 'NotAllowedError' || name === 'SecurityError')
+        return 'Camera access is blocked. Click the camera icon in the address bar, allow the camera, then press Retry.';
+      if (name === 'NotReadableError' || name === 'AbortError' || name === 'TrackStartError')
+        return 'The camera is busy in another app or window (for example Teams, Zoom or another PokéBooth tab). Close it, then press Retry.';
+      if (name === 'NotFoundError' || name === 'DevicesNotFoundError')
+        return 'No camera found. Plug in a camera, then press Retry.';
+      return `The camera could not start${name ? ` (${name})` : ''}. Press Retry.`;
+    };
 
     async function initCamera() {
+      setCameraStatus({ state: 'starting' });
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setCameraStatus({
+          state: 'error',
+          message: 'This browser only allows the camera on https:// or http://localhost addresses.'
+        });
+        return;
+      }
       try {
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        try {
           stream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              width: { ideal: 1920 },
-              height: { ideal: 1080 },
-              facingMode: 'user'
-            },
+            video: { width: { ideal: 1920 }, height: { ideal: 1080 }, facingMode: 'user' },
             audio: false
           });
-
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
-            await videoRef.current.play();
-          }
-        } else {
-          startSimulatedFeed();
+        } catch (err) {
+          const name = (err as { name?: string })?.name;
+          if (name === 'NotAllowedError' || name === 'SecurityError') throw err;
+          // Some cameras reject the preferred settings: fall back to any camera
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
         }
-      } catch {
-        startSimulatedFeed();
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        const track = stream.getVideoTracks()[0];
+        track?.addEventListener('ended', () => {
+          setCameraStatus({ state: 'error', message: 'The camera was disconnected. Reconnect it, then press Retry.' });
+        });
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+        }
+        setCameraStatus({ state: 'ready' });
+      } catch (err) {
+        if (!cancelled) setCameraStatus({ state: 'error', message: explain(err) });
       }
-    }
-
-    function startSimulatedFeed() {
-      const canvas = simCanvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      let frame = 0;
-      const renderSim = () => {
-        frame++;
-        const w = canvas.width;
-        const h = canvas.height;
-
-        const grad = ctx.createRadialGradient(w / 2, h / 2, 50, w / 2, h / 2, 700);
-        grad.addColorStop(0, '#1e293b');
-        grad.addColorStop(1, '#090d16');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, w, h);
-
-        const headX = w / 2 + Math.sin(frame * 0.04) * 20;
-        const headY = h / 2 - 20 + Math.cos(frame * 0.05) * 10;
-
-        ctx.fillStyle = '#f59e0b';
-        ctx.beginPath();
-        ctx.ellipse(headX, headY + 220, 220, 140, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = '#fef08a';
-        ctx.beginPath();
-        ctx.arc(headX, headY, 130, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = '#ef4444';
-        ctx.beginPath();
-        ctx.arc(headX - 85, headY + 30, 26, 0, Math.PI * 2);
-        ctx.arc(headX + 85, headY + 30, 26, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = '#0f172a';
-        ctx.beginPath();
-        ctx.arc(headX - 45, headY - 15, 18, 0, Math.PI * 2);
-        ctx.arc(headX + 45, headY - 15, 18, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 7;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.arc(headX, headY + 25, 40, 0.2 * Math.PI, 0.8 * Math.PI);
-        ctx.stroke();
-
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '900 32px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('LIVE EVENT FEED', w / 2, h / 2 + 120);
-        ctx.font = '18px sans-serif';
-        ctx.fillStyle = '#94a3b8';
-        ctx.fillText('Strike your signature pose!', w / 2, h / 2 + 155);
-
-        animId = requestAnimationFrame(renderSim);
-      };
-      animId = requestAnimationFrame(renderSim);
     }
 
     initCamera();
 
     return () => {
-      if (stream) {
-        stream.getTracks().forEach((t) => t.stop());
-      }
-      if (animId) cancelAnimationFrame(animId);
+      cancelled = true;
+      if (stream) stream.getTracks().forEach((t) => t.stop());
     };
-  }, []);
+  }, [cameraAttempt]);
 
   // Listen to sync messages from the operator window
   useEffect(() => {
@@ -496,12 +461,17 @@ export const GuestDisplayScreen: React.FC = () => {
         const videoEl =
           videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0
             ? videoRef.current
-            : simCanvasRef.current;
+            : null;
 
-        if (videoEl) {
+        if (!videoEl) {
+          // No working camera: never upload a fake frame
+          setCardState((prev) => ({ ...prev, countdownSeconds: null }));
+          setCaptureNotice('No photo taken: the camera is not available on this screen.');
+          setTimeout(() => setCaptureNotice(null), 5000);
+        } else {
           const state = cardStateRef.current;
-          const vWidth = (videoEl as HTMLVideoElement).videoWidth || (videoEl as HTMLCanvasElement).width || 1280;
-          const vHeight = (videoEl as HTMLVideoElement).videoHeight || (videoEl as HTMLCanvasElement).height || 720;
+          const vWidth = videoEl.videoWidth || 1280;
+          const vHeight = videoEl.videoHeight || 720;
 
           let dataUrl = '';
           const chroma = state.chromaKey;
@@ -600,13 +570,16 @@ export const GuestDisplayScreen: React.FC = () => {
         // Live camera preview when a real camera is running; otherwise the card shows
         // the photo (or the default card art) instead of the simulated demo feed
         const videoEl = videoRef.current && videoRef.current.readyState >= 2 ? videoRef.current : null;
-        const live = Boolean(videoEl && cardStateRef.current.isLiveViewActive);
+        // The guest screen decides live view itself: the camera shows while guests pose
+        // (no photo yet, or during the countdown); otherwise the photo or default art shows.
+        const cs = cardStateRef.current;
+        const live = Boolean(videoEl && (!photoImageRef.current || (cs.countdownSeconds !== null && cs.countdownSeconds !== undefined)));
         if (ctx && (live || cardDirtyRef.current || now - lastDraw > 250)) {
           cardDirtyRef.current = false;
           lastDraw = now;
           renderCardToCanvas(
             ctx,
-            cardStateRef.current,
+            { ...cs, isLiveViewActive: live },
             currentTemplateRef.current,
             photoImageRef.current,
             videoEl
@@ -632,12 +605,6 @@ export const GuestDisplayScreen: React.FC = () => {
         playsInline
         muted
         className="fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none"
-      />
-      <canvas
-        ref={simCanvasRef}
-        width={1280}
-        height={720}
-        className="hidden"
       />
 
       {/* Shutter Camera Flash Overlay */}
@@ -842,6 +809,25 @@ export const GuestDisplayScreen: React.FC = () => {
               />
             </div>
           </div>
+
+          {/* Camera problem / missed capture: shown over the card so the operator sees why */}
+          {(cameraStatus.state === 'error' || captureNotice) && (
+            <div className="absolute left-3 right-3 bottom-3 z-40 rounded-xl border-2 border-amber-400 bg-[#0d121d]/95 px-3 py-2.5 shadow-lg text-left">
+              {captureNotice && <p className="text-xs sm:text-sm font-semibold text-amber-300">{captureNotice}</p>}
+              {cameraStatus.state === 'error' && (
+                <div className="flex items-start gap-3">
+                  <p className="flex-1 text-xs sm:text-sm text-white leading-snug">{cameraStatus.message}</p>
+                  <button
+                    type="button"
+                    onClick={() => setCameraAttempt((n) => n + 1)}
+                    className="shrink-0 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-black text-xs font-bold cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* LARGE 8-BIT RETRO COUNTDOWN RETICLE & PROMPT */}
           {cardState.countdownSeconds !== null && cardState.countdownSeconds >= 0 && (() => {
