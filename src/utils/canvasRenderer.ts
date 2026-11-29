@@ -249,28 +249,40 @@ function drawOutlinedText(
   ctx.fillText(text, x, y);
 }
 
+/** Templates whose text is drawn by drawTrainerText (the built-in Supporter and frames that declare a textStyle). */
+function usesTrainerText(template: CardTemplateConfig): boolean {
+  return template.id === 'supporter' || Boolean(template.textStyle);
+}
+
 /**
- * Full-art Trainer Supporter text, placed in the zones measured from the real card frame:
- * name in the grey name bar, effect text over the photo, Illus./date/number footer
- * at the bottom left, copyright on the bottom rim. The rule box is part of the frame image.
+ * Trainer card text in the zones measured from each frame image:
+ * - name in the name bar (Gill Sans Bold, 4.4 mm, shrinks to fit; left or centred)
+ * - effect text: "full_art" = white with a dark outline over the photo, bottom-aligned;
+ *   "panel" = dark text on the frame's printed text panel, top-aligned
+ * - footer: Illus. line, date and card number, as 3 lines, 2 lines or one line
+ * - optional copyright line on the bottom rim
+ * The rule box and the TRAINER/Supporter labels are part of the frame image.
  */
-function drawSupporterText(
+function drawTrainerText(
   ctx: CanvasRenderingContext2D,
   cardState: CardState,
   template: CardTemplateConfig,
   cardWidth: number,
   cardHeight: number
 ) {
-  // --- Name bar: Gill Sans Bold, 4.4 mm, shrinks to fit ---
+  const style = template.textStyle ?? 'full_art';
+  const panel = style === 'panel';
+
+  // --- Name ---
   const hb = template.headerBox;
   const name = cardState.guestName.trim() || 'Wedding Celebration';
-  const subtitle = (cardState.hp || '').trim();
+  const centred = template.nameAlign === 'center';
+  const subtitle = centred ? '' : (cardState.hp || '').trim();
   const padX = 22;
   const midY = hb.y + hb.height / 2 + 2;
 
   ctx.save();
   ctx.textBaseline = 'middle';
-
   let subtitleSpace = 0;
   if (subtitle) {
     ctx.font = `italic 26px ${CARD_FONT_STACK}`;
@@ -279,18 +291,17 @@ function drawSupporterText(
     ctx.fillStyle = '#3f4652';
     ctx.fillText(subtitle, hb.x + hb.width - padX, midY);
   }
-
   const nameSize = calculateFitFontSize(name, hb.width - padX * 2 - subtitleSpace, mmToPx(4.4), 26, (size) => {
     ctx.font = `bold ${size}px ${CARD_FONT_STACK}`;
     return ctx.measureText(name).width;
   });
   ctx.font = `bold ${nameSize}px ${CARD_FONT_STACK}`;
-  ctx.textAlign = 'left';
+  ctx.textAlign = centred ? 'center' : 'left';
   ctx.fillStyle = '#111317';
-  ctx.fillText(name, hb.x + padX, midY);
+  ctx.fillText(name, centred ? hb.x + hb.width / 2 : hb.x + padX, midY);
   ctx.restore();
 
-  // --- Effect text: Gill Sans, 2.55 mm, white with dark outline, bottom-aligned above the rule box ---
+  // --- Effect text ---
   const ab = template.attacksBox;
   const presetIndex = Math.min(Math.max(0, cardState.selectedAttackIndex || 0), template.presetAttacks.length - 1);
   const effect = cardState.customAttackDescription
@@ -301,54 +312,101 @@ function drawSupporterText(
     ctx.save();
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    let size = mmToPx(2.55);
+    let size = mmToPx(panel ? 2.75 : 2.55);
     let lines: string[] = [];
     let lineHeight = 0;
     for (; size >= 20; size -= 1) {
       ctx.font = `${size}px ${CARD_FONT_STACK}`;
-      lineHeight = Math.round(size * 1.18);
+      lineHeight = Math.round(size * (panel ? 1.24 : 1.18));
       lines = wrapText(ctx, effect.trim(), ab.width);
       if (lines.length * lineHeight <= ab.height) break;
     }
-    const maxLines = Math.max(1, Math.floor(ab.height / lineHeight));
-    const shown = lines.slice(0, maxLines);
-    const startY = ab.y + ab.height - shown.length * lineHeight;
+    const shown = lines.slice(0, Math.max(1, Math.floor(ab.height / lineHeight)));
+    const startY = panel ? ab.y : ab.y + ab.height - shown.length * lineHeight;
     shown.forEach((line, i) => {
-      drawOutlinedText(ctx, line, ab.x, startY + i * lineHeight, '#ffffff', 'rgba(10, 12, 16, 0.9)', Math.max(4, size * 0.2));
+      const y = startY + i * lineHeight;
+      if (panel) {
+        ctx.fillStyle = '#1d2024';
+        ctx.fillText(line, ab.x, y);
+      } else {
+        drawOutlinedText(ctx, line, ab.x, y, '#ffffff', 'rgba(10, 12, 16, 0.9)', Math.max(4, size * 0.2));
+      }
     });
     ctx.restore();
   }
 
-  // --- Footer: Illus. line, event date, card number (Gill Sans Bold Italic, 1.75 mm) ---
+  // --- Footer: Illus. line, date, card number ---
   const fb = template.footerBox;
-  const footSize = mmToPx(1.75);
+  const layout = template.footerLayout ?? 'stack3';
+  const footSize = mmToPx(layout === 'stack3' ? 1.75 : 1.5);
   const footLine = Math.round(footSize * 1.2);
-  const footer: Array<{ text: string; font: string }> = [
-    { text: cardState.illusLine ?? 'Illus. PokéBooth', font: `italic bold ${footSize}px ${CARD_FONT_STACK}` },
-    { text: cardState.footerDate?.trim() || cardState.weddingDate || '', font: `${footSize}px ${CARD_FONT_STACK}` },
-    { text: cardState.sequenceNumber || '001/150', font: `italic bold ${footSize}px ${CARD_FONT_STACK}` }
-  ].filter((l) => l.text.trim());
+  const illus = (cardState.illusLine ?? 'Illus. PokéBooth').trim();
+  const date = (cardState.footerDate?.trim() || cardState.weddingDate || '').trim();
+  const number = (cardState.sequenceNumber || '001/150').trim();
+  const bold = `italic bold ${footSize}px ${CARD_FONT_STACK}`;
+  const plain = `${footSize}px ${CARD_FONT_STACK}`;
+  const colour = template.footerColor ?? (panel ? '#2a2a2a' : '#ffffff');
+  const paint = (text: string, x: number, y: number) => {
+    if (panel) {
+      ctx.fillStyle = colour;
+      ctx.fillText(text, x, y);
+    } else {
+      drawOutlinedText(ctx, text, x, y, colour, 'rgba(10, 12, 16, 0.85)', 4);
+    }
+  };
 
   ctx.save();
-  ctx.textAlign = 'left';
   ctx.textBaseline = 'bottom';
-  footer.forEach((line, i) => {
-    ctx.font = line.font;
-    const y = fb.y + fb.height - (footer.length - 1 - i) * footLine;
-    drawOutlinedText(ctx, line.text, fb.x, y, '#ffffff', 'rgba(10, 12, 16, 0.85)', 4);
-  });
+  ctx.textAlign = 'left';
+  if (layout === 'line') {
+    const midLine = fb.y + fb.height / 2 + footSize / 2;
+    // Shrink to fit the strip so it never runs into text printed on the frame
+    const text = [illus, date].filter(Boolean).join(' · ');
+    let size = footSize;
+    ctx.font = bold;
+    while (size > 11 && ctx.measureText(text).width > fb.width) {
+      size -= 1;
+      ctx.font = `italic bold ${size}px ${CARD_FONT_STACK}`;
+    }
+    paint(text, fb.x, midLine);
+    ctx.font = bold;
+    if (number) {
+      const nb = template.footerNumberBox ?? fb;
+      ctx.textAlign = 'right';
+      paint(number, nb.x + nb.width, nb.y + nb.height / 2 + footSize / 2);
+    }
+  } else {
+    const lines: Array<{ text: string; font: string }> =
+      layout === 'stack2'
+        ? [
+            { text: illus, font: bold },
+            { text: [date, number].filter(Boolean).join(' · '), font: bold }
+          ]
+        : [
+            { text: illus, font: bold },
+            { text: date, font: plain },
+            { text: number, font: bold }
+          ];
+    const shown = lines.filter((l) => l.text);
+    shown.forEach((line, i) => {
+      ctx.font = line.font;
+      paint(line.text, fb.x, fb.y + fb.height - (shown.length - 1 - i) * footLine);
+    });
+  }
   ctx.restore();
 
-  // --- Copyright line on the silver bottom rim ---
-  const coupleText = cardState.coupleNames || 'Sarah & David Wedding';
-  const dateText = cardState.weddingDate || '';
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = `13px ${CARD_FONT_STACK}`;
-  ctx.fillStyle = '#3a3f47';
-  ctx.fillText(`©${new Date().getFullYear()} ${coupleText}${dateText ? ` • ${dateText}` : ''}`, cardWidth / 2, cardHeight - 15);
-  ctx.restore();
+  // --- Copyright line on the bottom rim (frames without a printed one) ---
+  if (template.showCopyright ?? template.id === 'supporter') {
+    const coupleText = cardState.coupleNames || 'Sarah & David Wedding';
+    const dateText = cardState.weddingDate || '';
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `13px ${CARD_FONT_STACK}`;
+    ctx.fillStyle = '#3a3f47';
+    ctx.fillText(`©${new Date().getFullYear()} ${coupleText}${dateText ? ` • ${dateText}` : ''}`, cardWidth / 2, cardHeight - 15);
+    ctx.restore();
+  }
 }
 
 /**
@@ -726,8 +784,8 @@ export function renderCardToCanvas(
   // -------------------------------------------------------------
   // LAYER 4-7: HEADER, STATS, ATTACKS, AND FOOTER (OVERLAYS)
   // -------------------------------------------------------------
-  if (!template.hideTextOverlay && template.id === 'supporter') {
-    drawSupporterText(ctx, cardState, template, width, height);
+  if (!template.hideTextOverlay && usesTrainerText(template)) {
+    drawTrainerText(ctx, cardState, template, width, height);
   } else if (!template.hideTextOverlay) {
     const hb = template.headerBox;
     const guestName = cardState.guestName.trim() || 'Wedding Celebration';
