@@ -1,0 +1,93 @@
+{
+  "$schema": "./templates.schema.json",
+  "meta": {
+    "version": "2.0.0",
+    "canvasWidth": 750,
+    "canvasHeight": 1050,
+    "targetDpi": 300,
+    "cardDimensionsInch": {
+      "width": 2.5,
+      "height": 3.5
+    },
+    "cornerPunchRadiusMm": 3.0
+  },
+  "templates": [
+    {
+      "id": "supporter",
+      "name": "Wedding Supporter",
+      "subtitle": "Full Art Supporter card with wedding vows & celebration effects",
+      "themeColor": "#f97316",
+      "borderColor": "#cbd5e1",
+      "energyType": "celebrate",
+      "defaultStage": "SUPPORTER",
+      "defaultHp": "Bride & Groom",
+      "headerBox": {
+        "x": 48,
+        "y": 88,
+        "width": 654,
+        "height": 50
+      },
+      "stageBox": {
+        "x": 68,
+        "y": 48,
+        "width": 200,
+        "height": 24
+      },
+      "artWindow": {
+        "x": 28,
+        "y": 140,
+        "width": 694,
+        "height": 878,
+        "borderRadius": 6
+      },
+      "attacksBox": {
+        "x": 65,
+        "y": 680,
+        "width": 615,
+        "height": 180
+      },
+      "footerBox": {
+        "x": 50,
+        "y": 985,
+        "width": 650,
+        "height": 35
+      },
+      "presetAttacks": [
+        {
+          "name": "Wedding Celebration",
+          "energyCost": ["celebrate"],
+          "damage": "CELEBRATE",
+          "description": "Raise your champagne glass. Flip a coin. If heads, this attack does 40 more damage for each guest cheering at the table."
+        },
+        {
+          "name": "First Dance Ballad",
+          "energyCost": ["love"],
+          "damage": "HARMONY",
+          "description": "Dim the ballroom lights and queue the couple's favorite melody. Discard all fatigue from every guest in the room."
+        },
+        {
+          "name": "Bouquet Toss Leap",
+          "energyCost": ["fairy"],
+          "damage": "LUCKY CATCH",
+          "description": "Flip a coin. If heads, catch the bridal bouquet! The next beautiful chapter of love and joy begins."
+        },
+        {
+          "name": "Tiered Cake Blessing",
+          "energyCost": ["love"],
+          "damage": "SWEET ENERGY",
+          "description": "Share a sweet slice of wedding cake with your favorite person. Instantly restore full energy and smiles to all guests."
+        },
+        {
+          "name": "Sparkler Send-Off",
+          "energyCost": ["celebrate"],
+          "damage": "GOLDEN NIGHT",
+          "description": "Light up golden sparklers and raise a midnight cheer for the couple as their lifelong adventure begins."
+        }
+      ],
+      "flavorText": "You may play only 1 Supporter card during your turn.",
+      "foilEffect": "none",
+      "overlayImageUrl": "/templates/supporter_frame.png?v=6",
+      "hideDefaultFrame": true
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">
+      <defs>
+        <linearGradient id="bg_1794253216421" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="hsl(101, 70%, 25%)"/>
+          <stop offset="100%" stop-color="hsl(161, 75%, 20%)"/>
+        </linearGradient>
+      </defs>
+      <rect width="1200" height="900" fill="url(#bg_1794253216421)"/>
+      <circle cx="600" cy="380" r="170" fill="hsl(101, 80%, 65%)"/>
+      <circle cx="530" cy="350" r="22" fill="#0f172a"/>
+      <circle cx="670" cy="350" r="22" fill="#0f172a"/>
+      <circle cx="480" cy="410" r="30" fill="#ef4444"/>
+      <circle cx="720" cy="410" r="30" fill="#ef4444"/>
+      <path d="M 550 420 Q 600 470 650 420" stroke="#0f172a" stroke-width="8" fill="none" stroke-linecap="round"/>
+      <rect x="250" y="620" width="700" height="190" rx="20" fill="rgba(0,0,0,0.6)"/>
+      <text x="600" y="680" font-family="sans-serif" font-size="34" font-weight="900" fill="#ffffff" text-anchor="middle">CAPTURED: MISTY &amp; BROCK</text>
+      <text x="600" y="730" font-family="sans-serif" font-size="22" fill="#cbd5e1" text-anchor="middle">Canon EOS R6 Mark II • Tethered Ingest</text>
+      <text x="600" y="770" font-family="sans-serif" font-size="18" fill="#38bdf8" text-anchor="middle">Saved to ./incoming_photos • 7:40:16 PM</text>
+    </svg>

@@ -1,0 +1,1072 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { CardState, CardTemplateConfig, AttackConfig } from '../types/card';
+import {
+  calculateFitFontSize,
+  calculatePhotoDrawTransform,
+  calculate4x6PrintDimensions,
+  calculateGangSheetLayout
+} from './cardLogic';
+import {
+  processChromaKeyFrame,
+  renderVirtualBackground,
+  compositeKeyedSubjectWithEffects
+} from './chromaKeyEngine';
+
+let customBgImageCache: HTMLImageElement | null = null;
+let customBgUrlCache: string | null = null;
+
+function getCachedCustomBgImage(url?: string | null): HTMLImageElement | null {
+  if (!url) return null;
+  if (url === customBgUrlCache && customBgImageCache?.complete) {
+    return customBgImageCache;
+  }
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.src = url;
+  customBgUrlCache = url;
+  customBgImageCache = img;
+  return img;
+}
+
+const templateImageCache = new Map<string, HTMLImageElement>();
+
+/**
+ * Retrieves a cached template image or initiates preloading
+ */
+export function getCachedTemplateImage(
+  url?: string,
+  onLoaded?: () => void
+): HTMLImageElement | null {
+  if (!url) return null;
+  const cached = templateImageCache.get(url);
+  if (cached) {
+    if (cached.complete && cached.naturalWidth > 0) return cached;
+    if (onLoaded) {
+      cached.addEventListener('load', onLoaded, { once: true });
+    }
+    return null;
+  }
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  if (onLoaded) {
+    img.addEventListener('load', onLoaded, { once: true });
+  }
+  img.src = url;
+  templateImageCache.set(url, img);
+  return null;
+}
+
+/**
+ * Draws rounded rectangle path on canvas context
+ */
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + width - radius, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+  ctx.lineTo(x + width, y + height - radius);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+  ctx.lineTo(x + radius, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+/**
+ * Renders authentic vector energy icons
+ */
+export function drawEnergyIcon(
+  ctx: CanvasRenderingContext2D,
+  type: 'love' | 'fairy' | 'colorless' | 'celebrate',
+  cx: number,
+  cy: number,
+  radius = 16
+) {
+  ctx.save();
+  // Circle base with subtle shadow
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetY = 2;
+
+  let bgGrad = ctx.createRadialGradient(cx - radius * 0.3, cy - radius * 0.3, 2, cx, cy, radius);
+
+  if (type === 'love') {
+    bgGrad.addColorStop(0, '#fda4af');
+    bgGrad.addColorStop(1, '#e11d48');
+  } else if (type === 'fairy') {
+    bgGrad.addColorStop(0, '#fbcfe8');
+    bgGrad.addColorStop(1, '#db2777');
+  } else if (type === 'celebrate') {
+    bgGrad.addColorStop(0, '#fef08a');
+    bgGrad.addColorStop(1, '#ca8a04');
+  } else {
+    // colorless
+    bgGrad.addColorStop(0, '#f1f5f9');
+    bgGrad.addColorStop(1, '#94a3b8');
+  }
+
+  ctx.fillStyle = bgGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle inner border
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Draw symbol
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = 'rgba(0,0,0,0.4)';
+  ctx.shadowBlur = 2;
+
+  const r = radius * 0.6;
+  if (type === 'love') {
+    // Heart
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + r * 0.6);
+    ctx.bezierCurveTo(cx - r, cy - r * 0.3, cx - r, cy - r, cx, cy - r * 0.4);
+    ctx.bezierCurveTo(cx + r, cy - r, cx + r, cy - r * 0.3, cx, cy + r * 0.6);
+    ctx.fill();
+  } else if (type === 'fairy') {
+    // Fairy 4-point star
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r);
+    ctx.quadraticCurveTo(cx, cy, cx + r, cy);
+    ctx.quadraticCurveTo(cx, cy, cx, cy + r);
+    ctx.quadraticCurveTo(cx, cy, cx - r, cy);
+    ctx.quadraticCurveTo(cx, cy, cx, cy - r);
+    ctx.fill();
+  } else if (type === 'celebrate') {
+    // Champagne flutes or party star
+    ctx.beginPath();
+    for (let i = 0; i < 5; i++) {
+      const angle = (i * 4 * Math.PI) / 5 - Math.PI / 2;
+      const x = cx + Math.cos(angle) * r;
+      const y = cy + Math.sin(angle) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // Colorless 6-point gem
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx + r * 0.8, cy - r * 0.4);
+    ctx.lineTo(cx + r * 0.8, cy + r * 0.4);
+    ctx.lineTo(cx, cy + r);
+    ctx.lineTo(cx - r * 0.8, cy + r * 0.4);
+    ctx.lineTo(cx - r * 0.8, cy - r * 0.4);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Wraps text into lines that fit within a specified maximum width
+ */
+function wrapText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const words = text.split(' ');
+  const lines: string[] = [];
+  let currentLine = '';
+
+  for (const word of words) {
+    const testLine = currentLine ? `${currentLine} ${word}` : word;
+    const width = ctx.measureText(testLine).width;
+    if (width > maxWidth && currentLine) {
+      lines.push(currentLine);
+      currentLine = word;
+    } else {
+      currentLine = testLine;
+    }
+  }
+  if (currentLine) {
+    lines.push(currentLine);
+  }
+  return lines;
+}
+
+/**
+ * Main function: Renders complete 750 x 1050 px (300 DPI) Pokémon TCG card
+ */
+export function renderCardToCanvas(
+  ctx: CanvasRenderingContext2D,
+  cardState: CardState,
+  template: CardTemplateConfig,
+  photoImage: HTMLImageElement | null,
+  videoElement: HTMLVideoElement | HTMLCanvasElement | null = null,
+  options?: { hideLiveHud?: boolean }
+) {
+  const width = 750;
+  const height = 1050;
+
+  ctx.clearRect(0, 0, width, height);
+  ctx.save();
+
+  // -------------------------------------------------------------
+  // LAYER 1: BASE FRAME & CARD BACKGROUND
+  // -------------------------------------------------------------
+  const cardBorderRadius = 28;
+
+  // Clip whole card to standard rounded corners
+  drawRoundedRect(ctx, 0, 0, width, height, cardBorderRadius);
+  ctx.clip();
+
+  const bgImg = template.backgroundImageUrl ? getCachedTemplateImage(template.backgroundImageUrl) : null;
+  if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
+    ctx.drawImage(bgImg, 0, 0, width, height);
+  } else if (template.id === 'classic') {
+    // Authentic yellow Pokémon TCG border
+    const yellowBorderGrad = ctx.createLinearGradient(0, 0, width, height);
+    yellowBorderGrad.addColorStop(0, '#fef08a');
+    yellowBorderGrad.addColorStop(0.3, '#facc15');
+    yellowBorderGrad.addColorStop(0.7, '#eab308');
+    yellowBorderGrad.addColorStop(1, '#ca8a04');
+    ctx.fillStyle = yellowBorderGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    // Inner card body (slightly darker yellow-gold textured fill)
+    drawRoundedRect(ctx, 36, 36, width - 72, height - 72, 16);
+    const bodyGrad = ctx.createLinearGradient(36, 36, width - 36, height - 36);
+    bodyGrad.addColorStop(0, '#fffbeb');
+    bodyGrad.addColorStop(0.5, '#fef3c7');
+    bodyGrad.addColorStop(1, '#fde68a');
+    ctx.fillStyle = bodyGrad;
+    ctx.fill();
+
+    // Subtle brushed metallic/dot pattern
+    ctx.fillStyle = 'rgba(217, 119, 6, 0.04)';
+    for (let py = 40; py < height - 40; py += 12) {
+      ctx.fillRect(40, py, width - 80, 2);
+    }
+  } else if (template.id === 'trainer') {
+    // Modern Trainer / Supporter card: Diamond/silver border with cobalt blue top banner
+    const silverGrad = ctx.createLinearGradient(0, 0, width, height);
+    silverGrad.addColorStop(0, '#e2e8f0');
+    silverGrad.addColorStop(0.4, '#cbd5e1');
+    silverGrad.addColorStop(0.7, '#94a3b8');
+    silverGrad.addColorStop(1, '#64748b');
+    ctx.fillStyle = silverGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    // Inner body
+    drawRoundedRect(ctx, 32, 32, width - 64, height - 64, 18);
+    const trainerBody = ctx.createLinearGradient(0, 0, 0, height);
+    trainerBody.addColorStop(0, '#1e3a8a'); // deep cobalt header
+    trainerBody.addColorStop(0.12, '#2563eb');
+    trainerBody.addColorStop(0.13, '#f8fafc'); // crisp white body
+    trainerBody.addColorStop(1, '#e2e8f0');
+    ctx.fillStyle = trainerBody;
+    ctx.fill();
+  } else if (template.id === 'gx_rare') {
+    // Ultra GX / Special Illustration Rare: Dark holographic cosmos / galaxy gradient
+    const gxBorderGrad = ctx.createLinearGradient(0, 0, width, height);
+    gxBorderGrad.addColorStop(0, '#7c3aed');
+    gxBorderGrad.addColorStop(0.3, '#ec4899');
+    gxBorderGrad.addColorStop(0.7, '#3b82f6');
+    gxBorderGrad.addColorStop(1, '#10b981');
+    ctx.fillStyle = gxBorderGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    drawRoundedRect(ctx, 24, 24, width - 48, height - 48, 20);
+    const galaxyGrad = ctx.createRadialGradient(width / 2, height / 2, 80, width / 2, height / 2, 600);
+    galaxyGrad.addColorStop(0, '#1e1b4b');
+    galaxyGrad.addColorStop(0.5, '#0f172a');
+    galaxyGrad.addColorStop(1, '#020617');
+    ctx.fillStyle = galaxyGrad;
+    ctx.fill();
+  } else if (template.id === 'supporter') {
+    // Modern Supporter / Trainer: Silver metallic frame
+    const supporterSilver = ctx.createLinearGradient(0, 0, width, height);
+    supporterSilver.addColorStop(0, '#f1f5f9');
+    supporterSilver.addColorStop(0.2, '#e2e8f0');
+    supporterSilver.addColorStop(0.5, '#cbd5e1');
+    supporterSilver.addColorStop(0.8, '#94a3b8');
+    supporterSilver.addColorStop(1, '#64748b');
+    ctx.fillStyle = supporterSilver;
+    ctx.fillRect(0, 0, width, height);
+
+    drawRoundedRect(ctx, 32, 32, width - 64, height - 64, 18);
+    const supporterBody = ctx.createLinearGradient(0, 0, 0, height);
+    supporterBody.addColorStop(0, '#f8fafc');
+    supporterBody.addColorStop(0.12, '#e2e8f0');
+    supporterBody.addColorStop(1, '#cbd5e1');
+    ctx.fillStyle = supporterBody;
+    ctx.fill();
+  } else {
+    // Custom Template Layout Background
+    if (template.hideDefaultFrame && template.overlayImageUrl) {
+      // Clean dark canvas base; full border provided by the uploaded overlay graphic
+      ctx.fillStyle = '#090a0f';
+      ctx.fillRect(0, 0, width, height);
+    } else {
+      const theme = template.themeColor || '#6366f1';
+      const border = template.borderColor || '#a5b4fc';
+      const customBorderGrad = ctx.createLinearGradient(0, 0, width, height);
+      customBorderGrad.addColorStop(0, border);
+      customBorderGrad.addColorStop(0.5, theme);
+      customBorderGrad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = customBorderGrad;
+      ctx.fillRect(0, 0, width, height);
+
+      drawRoundedRect(ctx, 32, 32, width - 64, height - 64, 18);
+      const innerBodyGrad = ctx.createLinearGradient(32, 32, width - 32, height - 32);
+      innerBodyGrad.addColorStop(0, '#111317');
+      innerBodyGrad.addColorStop(1, '#171922');
+      ctx.fillStyle = innerBodyGrad;
+      ctx.fill();
+    }
+  }
+
+  // -------------------------------------------------------------
+  // LAYER 2: LIVE VIEW VIDEO OR CAPTURED PHOTO (CLIPPED TO ART WINDOW)
+  // -------------------------------------------------------------
+  const art = template.artWindow;
+  ctx.save();
+
+  // Create clipping path for the art window
+  drawRoundedRect(ctx, art.x, art.y, art.width, art.height, art.borderRadius || 12);
+  ctx.clip();
+
+  if (cardState.isLiveViewActive && videoElement) {
+    // LIVE CAMERA VIEW FEED
+    const vWidth = (videoElement as HTMLVideoElement).videoWidth || (videoElement as HTMLCanvasElement).width || 1280;
+    const vHeight = (videoElement as HTMLVideoElement).videoHeight || (videoElement as HTMLCanvasElement).height || 720;
+
+    // Cover scale inside art box
+    const scale = Math.max(art.width / vWidth, art.height / vHeight);
+    const drawW = vWidth * scale;
+    const drawH = vHeight * scale;
+    const destX = art.x + (art.width - drawW) / 2;
+    const destY = art.y + (art.height - drawH) / 2;
+
+    const chroma = cardState.chromaKey;
+    const isChromaActive = Boolean(chroma?.enabled && chroma.mode !== 'off');
+
+    if (isChromaActive && chroma) {
+      // 1. Render selected virtual background into art window
+      const customImg = chroma.backgroundId === 'custom'
+        ? getCachedCustomBgImage(chroma.customBackgroundUrl)
+        : null;
+
+      ctx.save();
+      ctx.translate(art.x, art.y);
+      renderVirtualBackground(ctx, chroma.backgroundId, art.width, art.height, customImg);
+      ctx.restore();
+
+      // 2. Render chroma keyed / background-removed video frame
+      const keyedFrame = processChromaKeyFrame(
+        videoElement,
+        chroma,
+        Math.floor(drawW),
+        Math.floor(drawH),
+        cardState.isMirrorMode
+      );
+      if (keyedFrame) {
+        compositeKeyedSubjectWithEffects(
+          ctx,
+          keyedFrame,
+          chroma.backgroundId,
+          destX,
+          destY,
+          drawW,
+          drawH,
+          chroma
+        );
+      }
+    } else {
+      // Direct video feed without keying
+      ctx.save();
+      if (cardState.isMirrorMode) {
+        // Mirror horizontally around center of art window
+        ctx.translate(art.x + art.width / 2, art.y + art.height / 2);
+        ctx.scale(-1, 1);
+        ctx.drawImage(videoElement, -drawW / 2, -drawH / 2, drawW, drawH);
+      } else {
+        ctx.drawImage(videoElement, destX, destY, drawW, drawH);
+      }
+      ctx.restore();
+    }
+
+    // Live View HUD Indicators (omitted when rendering print sheets or exports)
+    if (!options?.hideLiveHud) {
+      ctx.save();
+      // 1. Red pulsing LIVE indicator
+      const hudWidth = isChromaActive ? 150 : 110;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+      drawRoundedRect(ctx, art.x + 16, art.y + 16, hudWidth, 28, 14);
+      ctx.fill();
+
+      ctx.fillStyle = isChromaActive ? '#10b981' : '#ef4444';
+      ctx.beginPath();
+      ctx.arc(art.x + 30, art.y + 30, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.font = 'bold 12px monospace';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(isChromaActive ? 'LIVE · CHROMA' : 'LIVE VIEW', art.x + 44, art.y + 34);
+
+      // 2. Center Viewfinder Crosshairs / Reticle
+      const cx = art.x + art.width / 2;
+      const cy = art.y + art.height / 2;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+      ctx.lineWidth = 1.5;
+
+      // Corner brackets
+      const bSize = 24;
+      const bDist = 60;
+      // Top-left
+      ctx.beginPath();
+      ctx.moveTo(cx - bDist, cy - bDist + bSize);
+      ctx.lineTo(cx - bDist, cy - bDist);
+      ctx.lineTo(cx - bDist + bSize, cy - bDist);
+      // Top-right
+      ctx.moveTo(cx + bDist - bSize, cy - bDist);
+      ctx.lineTo(cx + bDist, cy - bDist);
+      ctx.lineTo(cx + bDist, cy - bDist + bSize);
+      // Bottom-left
+      ctx.moveTo(cx - bDist, cy + bDist - bSize);
+      ctx.lineTo(cx - bDist, cy + bDist);
+      ctx.lineTo(cx - bDist + bSize, cy + bDist);
+      // Bottom-right
+      ctx.moveTo(cx + bDist - bSize, cy + bDist);
+      ctx.lineTo(cx + bDist, cy + bDist);
+      ctx.lineTo(cx + bDist, cy + bDist - bSize);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  } else if (photoImage && photoImage.complete && photoImage.naturalWidth > 0) {
+    const t = cardState.photoTransform;
+    const transform = calculatePhotoDrawTransform(
+      art,
+      photoImage.naturalWidth,
+      photoImage.naturalHeight,
+      t
+    );
+
+    ctx.save();
+    // Center of art box + user pan
+    ctx.translate(transform.centerX, transform.centerY);
+    if (t.rotation !== 0) {
+      ctx.rotate((t.rotation * Math.PI) / 180);
+    }
+    ctx.drawImage(
+      photoImage,
+      -transform.drawWidth / 2,
+      -transform.drawHeight / 2,
+      transform.drawWidth,
+      transform.drawHeight
+    );
+    ctx.restore();
+  } else {
+    // Photo Placeholder when no image loaded yet
+    const phGrad = ctx.createLinearGradient(art.x, art.y, art.x + art.width, art.y + art.height);
+    phGrad.addColorStop(0, '#1e293b');
+    phGrad.addColorStop(1, '#0f172a');
+    ctx.fillStyle = phGrad;
+    ctx.fillRect(art.x, art.y, art.width, art.height);
+
+    // Subtle grid
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+    ctx.lineWidth = 1;
+    for (let x = art.x; x < art.x + art.width; x += 40) {
+      ctx.beginPath();
+      ctx.moveTo(x, art.y);
+      ctx.lineTo(x, art.y + art.height);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('📷 AWAITING LIVE DSLR PHOTO', art.x + art.width / 2, art.y + art.height / 2 - 15);
+    ctx.font = '16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#64748b';
+    ctx.fillText('Click "Start Live View" or drop photo into ./incoming_photos', art.x + art.width / 2, art.y + art.height / 2 + 20);
+  }
+
+  // Soft inner shadow & highlight within art window
+  const innerShadow = ctx.createRadialGradient(
+    art.x + art.width / 2,
+    art.y + art.height / 2,
+    art.width * 0.35,
+    art.x + art.width / 2,
+    art.y + art.height / 2,
+    art.width * 0.65
+  );
+  innerShadow.addColorStop(0, 'rgba(0,0,0,0)');
+  innerShadow.addColorStop(1, 'rgba(0,0,0,0.3)');
+  ctx.fillStyle = innerShadow;
+  ctx.fillRect(art.x, art.y, art.width, art.height);
+
+  ctx.restore(); // End of art window clip
+
+
+  // -------------------------------------------------------------
+  // LAYER 3: ART WINDOW BORDER & INNER BEVEL
+  // -------------------------------------------------------------
+  // If template has custom overlay image (e.g. transparent PNG / SVG frame), draw it on top of photo
+  const overlayUrl = template.overlayImageUrl || (template.id === 'supporter' ? '/templates/supporter_frame.png?v=6' : undefined);
+  if (overlayUrl) {
+    const overlayImg = getCachedTemplateImage(overlayUrl);
+    if (overlayImg && overlayImg.complete && overlayImg.naturalWidth > 0) {
+      ctx.drawImage(overlayImg, 0, 0, width, height);
+    }
+  }
+
+  if (!template.hideDefaultFrame) {
+    ctx.save();
+    ctx.lineWidth = 5;
+    if (template.id === 'classic') {
+      ctx.strokeStyle = '#78350f'; // Dark bronze outline
+      drawRoundedRect(ctx, art.x, art.y, art.width, art.height, art.borderRadius || 12);
+      ctx.stroke();
+
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#fbbf24'; // Inner gold highlight
+      drawRoundedRect(ctx, art.x + 2, art.y + 2, art.width - 4, art.height - 4, (art.borderRadius || 12) - 2);
+      ctx.stroke();
+    } else if (template.id === 'trainer') {
+      ctx.strokeStyle = '#334155';
+      drawRoundedRect(ctx, art.x, art.y, art.width, art.height, art.borderRadius || 14);
+      ctx.stroke();
+    } else if (template.id === 'gx_rare') {
+      // GX Holographic border
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+      ctx.shadowColor = '#c084fc';
+      ctx.shadowBlur = 10;
+      drawRoundedRect(ctx, art.x, art.y, art.width, art.height, art.borderRadius || 18);
+      ctx.stroke();
+    } else {
+      // Custom template window outline
+      ctx.strokeStyle = template.borderColor || '#a5b4fc';
+      ctx.shadowColor = template.themeColor || '#6366f1';
+      ctx.shadowBlur = 6;
+      drawRoundedRect(ctx, art.x, art.y, art.width, art.height, art.borderRadius || 12);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // -------------------------------------------------------------
+  // LAYER 4-7: HEADER, STATS, ATTACKS, AND FOOTER (OVERLAYS)
+  // -------------------------------------------------------------
+  if (!template.hideTextOverlay) {
+    const hb = template.headerBox;
+    const guestName = cardState.guestName.trim() || 'Wedding Celebration';
+
+  // Sub-badge / Stage Tag
+  ctx.save();
+  const stage = cardState.stage || template.defaultStage;
+  if (template.id !== 'supporter') {
+    ctx.font = 'bold 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = template.id === 'trainer' ? '#93c5fd' : '#78350f';
+    if (template.id === 'gx_rare') ctx.fillStyle = '#f472b6';
+    ctx.textAlign = 'left';
+    ctx.fillText(stage.toUpperCase(), hb.x, hb.y);
+  }
+
+  // Dynamic Guest Name Auto-Fitting
+  const maxNameWidth = hb.width - 190; // room for HP and Energy icon on right
+  const fittedFontSize = calculateFitFontSize(
+    guestName,
+    maxNameWidth,
+    template.id === 'supporter' ? 32 : 38,
+    18,
+    (size) => {
+      ctx.font = `900 ${size}px "Gill Sans", "Futura", "Trebuchet MS", "Arial Black", sans-serif`;
+      return ctx.measureText(guestName).width;
+    }
+  );
+
+  ctx.font = `900 ${fittedFontSize}px "Gill Sans", "Futura", "Trebuchet MS", "Arial Black", sans-serif`;
+  ctx.textAlign = 'left';
+
+  // Name drop shadow
+  if (template.id === 'supporter') {
+    // Subtle bevel and crisp dark slate text in the top silver band
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.fillText(guestName, hb.x + 1, hb.y + 38);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillText(guestName, hb.x, hb.y + 37);
+  } else {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+    ctx.fillText(guestName, hb.x + 2, hb.y + 40);
+
+    // Authentic Name Color
+    if (template.id === 'gx_rare') {
+      const nameGrad = ctx.createLinearGradient(hb.x, hb.y + 10, hb.x, hb.y + 40);
+      nameGrad.addColorStop(0, '#ffffff');
+      nameGrad.addColorStop(1, '#fbcfe8');
+      ctx.fillStyle = nameGrad;
+    } else {
+      ctx.fillStyle = '#0f172a';
+    }
+    ctx.fillText(guestName, hb.x, hb.y + 38);
+  }
+
+  // HP & Energy Symbol
+  const hpText = cardState.hp || template.defaultHp;
+  ctx.textAlign = 'right';
+
+  // HP Label & Value / Subtitle
+  if (template.id === 'supporter') {
+    if (hpText) {
+      ctx.font = 'italic 700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+      ctx.fillText(hpText, hb.x + hb.width - 12, hb.y + 38);
+      ctx.fillStyle = '#334155';
+      ctx.fillText(hpText, hb.x + hb.width - 12, hb.y + 37);
+    }
+  } else if (template.id === 'gx_rare') {
+    ctx.fillStyle = '#ef4444';
+    ctx.font = 'bold 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('HP', hb.x + hb.width - 44, hb.y + 18);
+
+    ctx.font = '900 36px "Gill Sans", "Futura", "Trebuchet MS", sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(hpText.replace(/[^0-9]/g, '') || '250', hb.x + hb.width - 44, hb.y + 40);
+  } else if (template.id === 'trainer') {
+    ctx.font = 'bold 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(hpText, hb.x + hb.width - 10, hb.y + 36);
+  } else {
+    ctx.fillStyle = '#dc2626';
+    ctx.font = 'bold 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('HP', hb.x + hb.width - 44, hb.y + 18);
+
+    ctx.font = '900 34px "Gill Sans", "Futura", "Trebuchet MS", sans-serif';
+    ctx.fillStyle = '#1e293b';
+    ctx.fillText(hpText.replace(/[^0-9]/g, '') || '120', hb.x + hb.width - 44, hb.y + 40);
+  }
+
+  // Energy Symbol next to HP
+  if (template.id !== 'trainer' && template.id !== 'supporter') {
+    drawEnergyIcon(ctx, template.energyType, hb.x + hb.width - 18, hb.y + 26, 18);
+  }
+
+  ctx.restore();
+
+  // -------------------------------------------------------------
+  // LAYER 5: ATTACKS & ABILITIES SECTION
+  // -------------------------------------------------------------
+  const ab = template.attacksBox;
+  const attackIndex = Math.min(
+    Math.max(0, cardState.selectedAttackIndex || 0),
+    template.presetAttacks.length - 1
+  );
+  const primaryAttack: AttackConfig = template.presetAttacks[attackIndex];
+  const secondaryAttack: AttackConfig | undefined = template.presetAttacks[(attackIndex + 1) % template.presetAttacks.length];
+
+  ctx.save();
+
+  // Attack box background card
+  if (template.id === 'trainer') {
+    // Elegant parchment / supporter box
+    drawRoundedRect(ctx, ab.x, ab.y, ab.width, ab.height, 12);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else if (template.id === 'gx_rare') {
+    // Dark translucent glass card
+    drawRoundedRect(ctx, ab.x, ab.y, ab.width, ab.height, 14);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else if (template.id === 'supporter') {
+    // Supporter Detail Text: Placed in the lower-left window area matching My_card__1__6169eca0.png
+    const effectWords = cardState.customAttackDescription !== undefined && cardState.customAttackDescription !== ''
+      ? cardState.customAttackDescription
+      : (primaryAttack?.description || 'Raise your champagne glass. Flip a coin. If heads, this attack does 40 more damage for each guest cheering at the table.');
+    
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+
+    const fontSize = 21;
+    ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Gill Sans", sans-serif`;
+
+    // Maximum text width is 430px so it sits neatly in the lower-left without touching the orange Supporter rule box
+    const textWidth = 430;
+    const startX = 58;
+    const startY = 728;
+    const lineHeight = fontSize + 6;
+    const lines = wrapText(ctx, effectWords, textWidth);
+
+    lines.forEach((line, idx) => {
+      const lineY = startY + idx * lineHeight;
+
+      // Soft crisp white halo backing for 100% legibility over any photo
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+      ctx.lineWidth = 3.5;
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+      ctx.strokeText(line, startX, lineY);
+
+      // Deep, authentic dark slate / black text matching My_card__1__6169eca0.png
+      ctx.fillStyle = '#0f172a';
+      ctx.fillText(line, startX, lineY);
+    });
+
+    ctx.restore();
+    return;
+  }
+
+  // Draw Primary Attack
+  let currentY = ab.y + 36;
+
+  // Energy Cost Badges for Attack 1
+  const energyXStart = ab.x + 20;
+  primaryAttack.energyCost.forEach((eType, i) => {
+    drawEnergyIcon(ctx, eType, energyXStart + i * 32, currentY - 6, 14);
+  });
+
+  const attackNameX = energyXStart + primaryAttack.energyCost.length * 32 + 14;
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 24px "Gill Sans", "Futura", "Trebuchet MS", sans-serif';
+  ctx.fillStyle = template.id === 'gx_rare' ? '#f8fafc' : '#0f172a';
+  ctx.fillText(primaryAttack.name, attackNameX, currentY);
+
+  // Attack Damage on right
+  const damage = cardState.customAttackDamage || primaryAttack.damage;
+  if (damage) {
+    ctx.textAlign = 'right';
+    ctx.font = '900 30px "Gill Sans", "Futura", "Trebuchet MS", sans-serif';
+    ctx.fillStyle = template.id === 'gx_rare' ? '#f43f5e' : '#b91c1c';
+    ctx.fillText(damage, ab.x + ab.width - 24, currentY + 2);
+  }
+
+  // Attack Description / Rules text
+  currentY += 28;
+  ctx.textAlign = 'left';
+  ctx.font = '16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = template.id === 'gx_rare' ? '#cbd5e1' : '#334155';
+
+  const descLines = wrapText(ctx, primaryAttack.description, ab.width - 48);
+  for (const line of descLines.slice(0, 3)) {
+    ctx.fillText(line, ab.x + 24, currentY);
+    currentY += 22;
+  }
+
+  // Divider line
+  currentY += 6;
+  ctx.strokeStyle = template.id === 'gx_rare' ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(ab.x + 20, currentY);
+  ctx.lineTo(ab.x + ab.width - 20, currentY);
+  ctx.stroke();
+
+  // Secondary Attack or Flavor Note
+  currentY += 26;
+  if (template.id === 'classic' && secondaryAttack) {
+    secondaryAttack.energyCost.slice(0, 3).forEach((eType, i) => {
+      drawEnergyIcon(ctx, eType, energyXStart + i * 32, currentY - 4, 13);
+    });
+    const secNameX = energyXStart + Math.min(3, secondaryAttack.energyCost.length) * 32 + 12;
+    ctx.font = 'bold 20px "Gill Sans", "Futura", "Trebuchet MS", sans-serif';
+    ctx.fillStyle = '#0f172a';
+    ctx.fillText(secondaryAttack.name, secNameX, currentY);
+
+    if (secondaryAttack.damage) {
+      ctx.textAlign = 'right';
+      ctx.font = '900 24px "Gill Sans", "Futura", "Trebuchet MS", sans-serif';
+      ctx.fillStyle = '#b91c1c';
+      ctx.fillText(secondaryAttack.damage, ab.x + ab.width - 24, currentY);
+    }
+
+    currentY += 22;
+    ctx.textAlign = 'left';
+    ctx.font = '14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#475569';
+    const secLines = wrapText(ctx, secondaryAttack.description, ab.width - 48);
+    if (secLines[0]) {
+      ctx.fillText(secLines[0], ab.x + 24, currentY);
+    }
+  } else {
+    // Flavor text / Wedding memento note
+    const flavor = cardState.flavorText || template.flavorText || '';
+    ctx.font = 'italic 14px -apple-system, BlinkMacSystemFont, "Georgia", serif';
+    ctx.fillStyle = template.id === 'gx_rare' ? '#94a3b8' : '#64748b';
+    const flavorLines = wrapText(ctx, `"${flavor}"`, ab.width - 48);
+    for (const line of flavorLines.slice(0, 2)) {
+      ctx.fillText(line, ab.x + 24, currentY);
+      currentY += 18;
+    }
+  }
+
+  ctx.restore();
+
+  // -------------------------------------------------------------
+  // LAYER 6: WEAKNESS / RESISTANCE / RETREAT BAR (Classic only)
+  // -------------------------------------------------------------
+  if (template.id === 'classic') {
+    const statY = ab.y + ab.height + 18;
+    ctx.save();
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#78350f';
+
+    // Weakness
+    ctx.textAlign = 'left';
+    ctx.fillText('weakness', ab.x + 20, statY);
+    drawEnergyIcon(ctx, 'fairy', ab.x + 75, statY - 4, 9);
+    ctx.fillText('×2', ab.x + 90, statY);
+
+    // Resistance
+    ctx.textAlign = 'center';
+    ctx.fillText('resistance', ab.x + ab.width / 2 - 20, statY);
+    drawEnergyIcon(ctx, 'love', ab.x + ab.width / 2 + 25, statY - 4, 9);
+    ctx.fillText('-30', ab.x + ab.width / 2 + 45, statY);
+
+    // Retreat Cost
+    ctx.textAlign = 'right';
+    ctx.fillText('retreat', ab.x + ab.width - 55, statY);
+    drawEnergyIcon(ctx, 'colorless', ab.x + ab.width - 32, statY - 4, 9);
+    drawEnergyIcon(ctx, 'colorless', ab.x + ab.width - 12, statY - 4, 9);
+
+    ctx.restore();
+  }
+
+  // -------------------------------------------------------------
+  // LAYER 7: FOOTER & AUTHENTICATION DETAILS
+  // -------------------------------------------------------------
+  const fb = template.footerBox;
+  ctx.save();
+
+  if (template.id === 'supporter') {
+    // Supporter footer matching image_270ccbf7.png
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 4;
+    ctx.fillText('Illus. PokéBooth Wedding Edition', 52, 946);
+
+    // Set badge & card sequence
+    const seq = cardState.sequenceNumber || '240/198';
+    ctx.font = 'bold 12px monospace';
+    ctx.fillText(`G  [WED]  ${seq}`, 52, 966);
+    
+    // Two stars for Ultra Rare illustration
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillText('★★', 178, 966);
+
+    // Copyright centered at bottom rim
+    const coupleText = cardState.coupleNames || 'Sarah & David Wedding';
+    const dateText = cardState.weddingDate || '11.05.2026';
+    ctx.textAlign = 'center';
+    ctx.font = '10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = '#334155';
+    ctx.shadowColor = 'transparent';
+    ctx.fillText(`©2026 Pokémon / ${coupleText} • ${dateText} / Forever & Always`, width / 2, 1034);
+    ctx.restore();
+  } else {
+    ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillStyle = template.id === 'gx_rare' ? '#94a3b8' : '#475569';
+
+    // Illustrator & Monogram
+    ctx.textAlign = 'left';
+    ctx.fillText('Illus. PokéBooth Live Event Cam', fb.x, fb.y + 14);
+
+    // Couple & Date
+    const coupleText = cardState.coupleNames || 'Sarah & David Wedding';
+    const dateText = cardState.weddingDate || '11.05.2026';
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(`© 2026 ${coupleText} • ${dateText}`, fb.x, fb.y + 30);
+
+    // Card sequence number & Rarity icon
+    ctx.textAlign = 'right';
+    const seq = cardState.sequenceNumber || '042/150';
+    ctx.font = 'bold 13px "Courier New", monospace';
+    ctx.fillText(seq, fb.x + fb.width - 24, fb.y + 22);
+
+    // Star / Holo badge
+    ctx.font = 'bold 15px sans-serif';
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillText('★', fb.x + fb.width - 6, fb.y + 22);
+
+    ctx.restore();
+  }
+}
+
+  // -------------------------------------------------------------
+  // LAYER 8: FOIL SHEEN / HOLO EFFECT (When active)
+  // -------------------------------------------------------------
+  if (template.foilEffect && template.foilEffect !== 'none') {
+    ctx.save();
+    const foilGrad = ctx.createLinearGradient(0, 0, width, height);
+    foilGrad.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
+    foilGrad.addColorStop(0.25, 'rgba(236, 72, 153, 0.08)');
+    foilGrad.addColorStop(0.5, 'rgba(59, 130, 246, 0.08)');
+    foilGrad.addColorStop(0.75, 'rgba(234, 179, 8, 0.08)');
+    foilGrad.addColorStop(1, 'rgba(255, 255, 255, 0.08)');
+    ctx.fillStyle = foilGrad;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+
+  // -------------------------------------------------------------
+  // LAYER 9: OPTIONAL CORNER PUNCH GUIDES (On screen preview)
+  // -------------------------------------------------------------
+  if (cardState.showCornerGuides) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.6)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 4]);
+
+    const punchR = (3.0 / 25.4) * 300; // ~35.4 px
+    // 4 corners
+    ctx.beginPath();
+    ctx.arc(punchR, punchR, punchR, Math.PI, 1.5 * Math.PI);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(width - punchR, punchR, punchR, 1.5 * Math.PI, 2 * Math.PI);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(width - punchR, height - punchR, punchR, 0, 0.5 * Math.PI);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(punchR, height - punchR, punchR, 0.5 * Math.PI, Math.PI);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // -------------------------------------------------------------
+  // LAYER 10: CAMERA SHUTTER FLASH EFFECT
+  // -------------------------------------------------------------
+  if (cardState.isFlashing) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Renders complete 1200 x 1800 px (4x6 inch @ 300 DPI) print-ready sheet
+ * with the 750x1050 px card centered, registration marks, and trim lines.
+ */
+export function renderSingle4x6PrintSheet(
+  ctx: CanvasRenderingContext2D,
+  cardCanvas: HTMLCanvasElement
+) {
+  const layout = calculate4x6PrintDimensions();
+  const width = layout.sheetWidth;
+  const height = layout.sheetHeight;
+
+  ctx.clearRect(0, 0, width, height);
+
+  // 1. Crisp clean photo paper background
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+
+  // 2. Center the 750 x 1050 card
+  ctx.drawImage(cardCanvas, layout.cardX, layout.cardY, layout.cardWidth, layout.cardHeight);
+
+  // 3. Hairline Guillotine Cut Marks
+  ctx.save();
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.5;
+
+  for (const mark of layout.cutMarks) {
+    ctx.beginPath();
+    ctx.moveTo(mark.x1, mark.y1);
+    ctx.lineTo(mark.x2, mark.y2);
+    ctx.stroke();
+  }
+
+  // 4. Subtle 3mm corner punch arc guides in margins
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 3]);
+  for (const guide of layout.cornerPunchGuides) {
+    ctx.beginPath();
+    ctx.arc(guide.cx, guide.cy, guide.radius, guide.startAngle, guide.endAngle);
+    ctx.stroke();
+  }
+
+  // 5. Margin Production Metadata for event print operators
+  ctx.setLineDash([]);
+  ctx.font = 'bold 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = '#64748b';
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    'POKÉBOOTH TCG LIVE EVENT • 2.5 × 3.5" CARD ON 4 × 6" 300 DPI SHEET • TRIM ALONG CUT MARKS',
+    width / 2,
+    layout.cardY - 45
+  );
+
+  ctx.fillText(
+    'PREMIUM CARDSTOCK • 3MM CORNER PUNCH READY • ARCHIVE QUALITY',
+    width / 2,
+    layout.cardY + layout.cardHeight + 55
+  );
+
+  ctx.restore();
+}
+
+/**
+ * Renders Gang-Sheet (2-up or 4-up) for economical batch cutting
+ */
+export function renderGangSheetToCanvas(
+  ctx: CanvasRenderingContext2D,
+  cardCanvas: HTMLCanvasElement,
+  mode: 'gang_2up' | 'gang_4up'
+) {
+  const layout = calculateGangSheetLayout(mode);
+  ctx.clearRect(0, 0, layout.sheetWidth, layout.sheetHeight);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, layout.sheetWidth, layout.sheetHeight);
+
+  for (const slot of layout.slots) {
+    ctx.drawImage(cardCanvas, slot.x, slot.y, slot.width, slot.height);
+
+    // Subtle slot outline
+    ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(slot.x, slot.y, slot.width, slot.height);
+  }
+
+  // Print header
+  ctx.fillStyle = '#64748b';
+  ctx.font = 'bold 16px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    `${layout.name.toUpperCase()} • 300 DPI BATCH GANG-SHEET`,
+    layout.sheetWidth / 2,
+    45
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "PokéBooth TCG - Live Event Card Creator & Print Engine",
+  "description": "High-speed tethered photobooth application that overlays live DSLR photos onto authentic Pokémon Trading Card Game templates for instant 300 DPI 4x6 printing.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
