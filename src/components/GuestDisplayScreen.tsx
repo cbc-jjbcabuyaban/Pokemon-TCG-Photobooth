@@ -172,7 +172,6 @@ export const GuestDisplayScreen: React.FC = () => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const simCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const controlsTimeoutRef = useRef<any>(null);
   const celebrationTimeoutRef = useRef<any>(null);
 
   const [cardDisplaySize, setCardDisplaySize] = useState<{ width: number; height: number }>({
@@ -235,13 +234,9 @@ export const GuestDisplayScreen: React.FC = () => {
     };
   }, []);
 
-  // Auto-hide controls bar after 4 seconds of mouse stillness
+  // Controls stay visible at all times (no auto-hide when the cursor is idle)
   const handleMouseMove = useCallback(() => {
     setShowControls(true);
-    if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
-    controlsTimeoutRef.current = setTimeout(() => {
-      setShowControls(false);
-    }, 4000);
   }, []);
 
   // Fullscreen toggle

@@ -11,7 +11,7 @@ import React, { memo, useEffect, useRef } from 'react';
  * Drawn at low resolution on a canvas and scaled up with crisp pixels.
  * Static: sky bands with dithered steps, bright horizon, sea, ground.
  * Animated: clouds drifting at two depths, the grass fringe swaying in
- * a travelling wind wave, and a pair of doves gliding across the sky.
+ * a travelling wind wave, and the flying pair crossing the upper sky.
  *
  * Band positions are fractions of the screen height, matched to the
  * reference art (horizon at ~71%, sea to ~77%, ground from ~80%).
@@ -122,103 +122,22 @@ function makeCloudSprite(width: number, rand: () => number): HTMLCanvasElement {
 }
 
 /* -------------------------------------------------------------
- * FLYING PAIR: two pixel doves (pink and blue ribbon) that glide across
- * the sky together, flapping, then rest off-screen before the next pass.
- * Sprites are built from simple shapes, snapped to a fixed palette,
- * then outlined, so they read as hand-made pixel art.
+ * FLYING PAIR: the two flyers from the reference art cross the upper sky
+ * in the reference formation (blue leads low-left, red trails high-right),
+ * heading left and gently down, then rest off-screen before the next pass.
+ * They are full-resolution images moved with CSS transforms, so the art
+ * is shown exactly as supplied and moves smoothly at the display's frame rate.
  * ------------------------------------------------------------- */
-const DOVE_PALETTE: Record<number, string> = {
-  1: '#ffffff', // body
-  2: '#d9e0f0', // wing / belly shade
-  3: '#f2a43a', // beak
-  4: '#1d2433', // eye
-  6: '#aebbd8', // wing tip feathers
-  7: '#50607e' // outline
-};
-const DOVE_W = 26;
-const DOVE_H = 20;
-
-function stampShape(grid: Uint8Array, label: number, draw: (g: CanvasRenderingContext2D) => void) {
-  const c = document.createElement('canvas');
-  c.width = DOVE_W;
-  c.height = DOVE_H;
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#000';
-  draw(g);
-  const d = g.getImageData(0, 0, DOVE_W, DOVE_H).data;
-  for (let i = 0; i < DOVE_W * DOVE_H; i++) if (d[i * 4 + 3] > 110) grid[i] = label;
-}
-
-/** Four flap frames (up, mid, down, mid) of a dove facing left, with a coloured neck ribbon. */
-function makeDoveFrames(ribbon: string): HTMLCanvasElement[] {
-  // Broad wing as a quad: shoulder (front/back) to wing tip (front/back), per flap frame
-  const wings: Array<{ front: [number, number]; back: [number, number] }> = [
-    { front: [10, 0.5], back: [16.5, 0] }, // up
-    { front: [17, 4], back: [23, 5.5] }, // level glide
-    { front: [10.5, 18.5], back: [16, 19.5] }, // down
-    { front: [17, 4], back: [23, 5.5] } // level glide
-  ];
-  return wings.map(({ front, back }) => {
-    const [tipX, tipY] = [(front[0] + back[0]) / 2, (front[1] + back[1]) / 2];
-    const grid = new Uint8Array(DOVE_W * DOVE_H);
-    const fill = (shape: (g: CanvasRenderingContext2D) => void) => (g: CanvasRenderingContext2D) => {
-      g.beginPath();
-      shape(g);
-      g.fill();
-    };
-    stampShape(grid, 1, fill((g) => { g.moveTo(16, 9.5); g.lineTo(22, 8); g.lineTo(22.5, 13.5); g.lineTo(16, 12.5); })); // tail fan
-    stampShape(grid, 1, fill((g) => g.ellipse(12.5, 10.5, 6, 4, -0.12, 0, Math.PI * 2))); // plump body
-    stampShape(grid, 1, fill((g) => g.arc(6.5, 7.5, 3.1, 0, Math.PI * 2))); // head
-    // belly shade
-    for (let y = 12; y < DOVE_H; y++) for (let x = 7; x < 19; x++) if (grid[y * DOVE_W + x] === 1) grid[y * DOVE_W + x] = 2;
-    // broad wing from the shoulder; outer third is darker flight feathers
-    const wing = new Uint8Array(DOVE_W * DOVE_H);
-    stampShape(wing, 2, fill((g) => { g.moveTo(9, 9.5); g.lineTo(front[0], front[1]); g.lineTo(back[0], back[1]); g.lineTo(16, 10.5); }));
-    for (let i = 0; i < wing.length; i++) {
-      if (!wing[i]) continue;
-      const x = i % DOVE_W;
-      const y = Math.floor(i / DOVE_W);
-      const far = Math.hypot(x - 12.5, y - 10) / Math.hypot(tipX - 12.5, tipY - 10);
-      grid[i] = far > 0.66 ? 6 : 2;
-    }
-    // ribbon round the neck, beak, eye
-    for (let y = 6; y < 12; y++) for (const x of [8, 9]) if (grid[y * DOVE_W + x] === 1 || grid[y * DOVE_W + x] === 2) grid[y * DOVE_W + x] = 5;
-    grid[8 * DOVE_W + 3] = 3;
-    grid[8 * DOVE_W + 2] = 3;
-    grid[7 * DOVE_W + 2] = 3;
-    grid[7 * DOVE_W + 5] = 4;
-    // 1 px outline around the whole bird
-    const out = grid.slice();
-    for (let y = 0; y < DOVE_H; y++) {
-      for (let x = 0; x < DOVE_W; x++) {
-        if (grid[y * DOVE_W + x]) continue;
-        const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
-          const nx = x + dx;
-          const ny = y + dy;
-          return nx >= 0 && ny >= 0 && nx < DOVE_W && ny < DOVE_H && grid[ny * DOVE_W + nx] && grid[ny * DOVE_W + nx] !== 7;
-        });
-        if (near) out[y * DOVE_W + x] = 7;
-      }
-    }
-    const c = document.createElement('canvas');
-    c.width = DOVE_W;
-    c.height = DOVE_H;
-    const g = c.getContext('2d')!;
-    for (let i = 0; i < out.length; i++) {
-      if (!out[i]) continue;
-      g.fillStyle = out[i] === 5 ? ribbon : DOVE_PALETTE[out[i]];
-      g.fillRect(i % DOVE_W, Math.floor(i / DOVE_W), 1, 1);
-    }
-    return c;
-  });
-}
+const FLYER_BLUE_SRC = '/backgrounds/sky_flyer_blue.png'; // 175 x 94
+const FLYER_RED_SRC = '/backgrounds/sky_flyer_red.png'; // 143 x 74
+const FLYER_RED_SCALE = 143 / 175; // red's width relative to blue, as in the reference
+const FLYER_RED_OFFSET = { x: 122 / 175, y: -64 / 175 }; // red's position from blue, in blue widths
 
 interface Flight {
   active: boolean;
-  dir: 1 | -1; // -1 = flying right-to-left
   start: number;
   duration: number;
-  baseY: number;
+  baseY: number; // css px
   next: number;
 }
 
@@ -285,6 +204,8 @@ function drawStaticScene(ctx: CanvasRenderingContext2D, w: number, h: number, ra
 
 export const SkyMeadowBackground: React.FC = memo(() => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const blueRef = useRef<HTMLImageElement | null>(null);
+  const redRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -302,51 +223,54 @@ export const SkyMeadowBackground: React.FC = memo(() => {
     let lastDraw = 0;
     let lastTime = performance.now();
 
-    const doveLead = makeDoveFrames('#f06a8a');
-    const doveWing = makeDoveFrames('#4a8cf0');
-    const flight: Flight = { active: false, dir: -1, start: 0, duration: 1, baseY: 0, next: lastTime / 1000 + 2.5 };
+    let cssW = 0;
+    let cssH = 0;
+    let flyerW = 160;
+    const flight: Flight = { active: false, start: 0, duration: 1, baseY: 0, next: lastTime / 1000 + 2 };
 
-    /** The pair crosses the upper sky in ~20-30 s, bobbing gently, then rests 6-14 s off-screen. */
-    const drawFlyers = (t: number) => {
+    const hideFlyers = () => {
+      for (const el of [blueRef.current, redRef.current]) if (el) el.style.visibility = 'hidden';
+    };
+
+    /** Moves the pair across the sky; called every animation frame for smooth motion. */
+    const flyFlyers = (t: number) => {
+      const blue = blueRef.current;
+      const red = redRef.current;
+      if (!blue || !red) return;
       if (!flight.active) {
-        if (t < flight.next) return;
+        if (t < flight.next) return hideFlyers();
         flight.active = true;
-        flight.dir = flight.dir === -1 ? 1 : -1;
         flight.start = t;
-        flight.duration = (w + 140) / 18; // 18 art px per second
-        flight.baseY = Math.round(h * (0.1 + Math.random() * 0.22));
+        const travel = cssW + 20 + flyerW * (1 + FLYER_RED_OFFSET.x) + 60;
+        flight.duration = travel / Math.max(60, cssW / 15); // about 15-18 s per crossing
+        flight.baseY = Math.max(flyerW * FLYER_RED_OFFSET.y * -1 + 96, cssH * (0.14 + Math.random() * 0.12));
       }
       const p = (t - flight.start) / flight.duration;
       if (p >= 1) {
         flight.active = false;
-        flight.next = t + 6 + Math.random() * 8;
-        return;
+        flight.next = t + 5 + Math.random() * 6;
+        return hideFlyers();
       }
-      const startX = flight.dir === -1 ? w + 40 : -70;
-      const endX = flight.dir === -1 ? -70 : w + 40;
-      const birds = [
-        { frames: doveLead, dx: 0, dy: 0, phase: 0 },
-        { frames: doveWing, dx: 30, dy: 10, phase: 1.6 } // trails behind and a little lower
-      ];
-      for (const b of birds) {
-        const x = startX + (endX - startX) * p - flight.dir * b.dx;
-        const y = flight.baseY + b.dy + Math.sin(p * Math.PI * 4 + b.phase) * 4 - p * 10;
-        const frame = b.frames[Math.floor(t * 7 + b.phase) % 4];
-        ctx.save();
-        if (flight.dir === 1) {
-          // sprites face left; mirror them when flying right
-          ctx.translate(Math.round(x) + DOVE_W, Math.round(y));
-          ctx.scale(-1, 1);
-          ctx.drawImage(frame, 0, 0);
-        } else {
-          ctx.drawImage(frame, Math.round(x), Math.round(y));
-        }
-        ctx.restore();
-      }
+      const startX = cssW + 20;
+      const endX = -flyerW * (1 + FLYER_RED_OFFSET.x) - 60;
+      const x = startX + (endX - startX) * p;
+      const wave = p * Math.PI * 2.4;
+      const by = flight.baseY + p * cssH * 0.07 + Math.sin(wave) * cssH * 0.012;
+      blue.style.transform = `translate3d(${x.toFixed(1)}px, ${by.toFixed(1)}px, 0) rotate(${(Math.cos(wave) * 2).toFixed(2)}deg)`;
+      const rx = x + flyerW * FLYER_RED_OFFSET.x;
+      const ry = flight.baseY + flyerW * FLYER_RED_OFFSET.y + p * cssH * 0.07 + Math.sin(wave + 0.9) * cssH * 0.012;
+      red.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) rotate(${(Math.cos(wave + 0.9) * 2).toFixed(2)}deg)`;
+      blue.style.visibility = 'visible';
+      red.style.visibility = 'visible';
     };
 
     const build = () => {
       const rect = canvas.getBoundingClientRect();
+      cssW = rect.width;
+      cssH = rect.height;
+      flyerW = Math.round(Math.min(320, Math.max(150, cssW * 0.15)));
+      if (blueRef.current) blueRef.current.style.width = `${flyerW}px`;
+      if (redRef.current) redRef.current.style.width = `${Math.round(flyerW * FLYER_RED_SCALE)}px`;
       // One art pixel = 3-6 screen pixels, so the scene stays chunky on any display
       const pixel = Math.min(6, Math.max(3, Math.round(rect.width / 420)));
       w = Math.max(80, Math.ceil(rect.width / pixel));
@@ -405,7 +329,6 @@ export const SkyMeadowBackground: React.FC = memo(() => {
         ctx.drawImage(c.sprite, Math.round(c.x), c.y);
       }
 
-      if (!reduceMotion) drawFlyers(t);
 
       // Grass fringe: blades poke up over the sea edge and sway in a wind wave
       const seaEnd = Math.round(SEA_END * h);
@@ -422,6 +345,7 @@ export const SkyMeadowBackground: React.FC = memo(() => {
     };
 
     const loop = (now: number) => {
+      flyFlyers(now / 1000);
       // Pixel art only needs ~20 fps; keeps the guest screen light on the GPU
       if (now - lastDraw >= 50) {
         draw(now);
@@ -454,6 +378,21 @@ export const SkyMeadowBackground: React.FC = memo(() => {
         className="absolute inset-0 w-full h-full block"
         style={{ imageRendering: 'pixelated' }}
       />
+      {[
+        { ref: redRef, src: FLYER_RED_SRC },
+        { ref: blueRef, src: FLYER_BLUE_SRC }
+      ].map(({ ref, src }) => (
+        <img
+          key={src}
+          ref={ref}
+          src={src}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className="absolute left-0 top-0 h-auto max-w-none"
+          style={{ visibility: 'hidden', willChange: 'transform', transformOrigin: '50% 50%' }}
+        />
+      ))}
     </div>
   );
 });
