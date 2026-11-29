@@ -11,7 +11,8 @@ import {
   calculateGangSheetLayout,
   CARD_WIDTH_PX,
   CARD_HEIGHT_PX,
-  CARD_DPI
+  CARD_DPI,
+  CARD_CORNER_RADIUS_PX
 } from './cardLogic';
 
 /** Real cards are set in Gill Sans. Gill Sans MT ships with Windows/Office; Cabin is a free look-alike. */
@@ -364,7 +365,7 @@ export function renderCardToCanvas(
   // -------------------------------------------------------------
   // LAYER 1: BASE FRAME & CARD BACKGROUND
   // -------------------------------------------------------------
-  const cardBorderRadius = mmToPx(3); // real card corner radius
+  const cardBorderRadius = CARD_CORNER_RADIUS_PX; // real card corner: 1/8 in
 
   // Clip whole card to standard rounded corners
   drawRoundedRect(ctx, 0, 0, width, height, cardBorderRadius);
@@ -1001,7 +1002,7 @@ export function renderCardToCanvas(
     ctx.lineWidth = 1.5;
     ctx.setLineDash([4, 4]);
 
-    const punchR = (3.0 / 25.4) * 300; // ~35.4 px
+    const punchR = CARD_CORNER_RADIUS_PX;
     // 4 corners
     ctx.beginPath();
     ctx.arc(punchR, punchR, punchR, Math.PI, 1.5 * Math.PI);

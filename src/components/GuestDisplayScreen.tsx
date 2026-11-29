@@ -7,7 +7,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import templateConfigData from '../config/templates.json';
 import { CardState, CardTemplateConfig, RenderedCardRecord } from '../types/card';
 import { renderCardToCanvas } from '../utils/canvasRenderer';
-import { CARD_WIDTH_PX, CARD_HEIGHT_PX } from '../utils/cardLogic';
+import { CARD_WIDTH_PX, CARD_HEIGHT_PX, CARD_CORNER_RADIUS_CSS } from '../utils/cardLogic';
 import { subscribeDisplaySync, broadcastDisplayMessage } from '../utils/displaySync';
 import { PokemonEnvironmentBackground } from './PokemonEnvironment';
 import { PokemonArenaBackground } from './PokemonArenaBackground';
@@ -794,7 +794,7 @@ export const GuestDisplayScreen: React.FC = () => {
           className="relative transition-all duration-150 shrink-0 flex items-center justify-center"
         >
           {/* Card Presentation Container with Stadium Pedestal Glow */}
-          <div className="relative w-full h-full rounded-[28px] shadow-[0_25px_80px_rgba(0,0,0,0.95),0_0_60px_rgba(255,203,5,0.12)] border border-white/20 bg-black flex items-center justify-center overflow-hidden">
+          <div style={{ borderRadius: CARD_CORNER_RADIUS_CSS }} className="relative w-full h-full shadow-[0_25px_80px_rgba(0,0,0,0.95),0_0_60px_rgba(255,203,5,0.12)] border border-white/20 bg-black flex items-center justify-center overflow-hidden">
             <canvas
               ref={canvasRef}
               width={CARD_WIDTH_PX}
@@ -804,7 +804,7 @@ export const GuestDisplayScreen: React.FC = () => {
                 height: '100%',
                 display: 'block'
               }}
-              className="bg-black block rounded-[28px]"
+              className="block"
             />
 
             {/* Subtle Holographic Foil Prism Sweep Overlay */}
@@ -831,7 +831,7 @@ export const GuestDisplayScreen: React.FC = () => {
               : 'animate-countdown-tick';
 
             return (
-              <div className="absolute inset-0 bg-black/82 backdrop-blur-sm flex flex-col items-center justify-center text-center p-4 sm:p-8 z-30 rounded-[28px] overflow-hidden">
+              <div className="absolute inset-0 bg-black/82 backdrop-blur-sm flex flex-col items-center justify-center text-center p-4 sm:p-8 z-30 overflow-hidden">
                 {/* Spinning Stadium Target Ring with Shockwave & Animated Core */}
                 <div className="relative flex items-center justify-center">
                   {/* Expanding Shockwave Ring on 1 and 0 */}

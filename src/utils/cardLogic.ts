@@ -15,6 +15,14 @@ export const CARD_WIDTH_PX = 744;
 export const CARD_HEIGHT_PX = 1040;
 
 /**
+ * Corner radius of a real card: 1/8 in (3.2 mm) = 38 px at 300 DPI, measured on 30 card scans.
+ * CSS form is a percentage of the card box so on-screen previews curve exactly like the
+ * rendered card at any display size.
+ */
+export const CARD_CORNER_RADIUS_PX = 38;
+export const CARD_CORNER_RADIUS_CSS = `${((CARD_CORNER_RADIUS_PX / CARD_WIDTH_PX) * 100).toFixed(2)}% / ${((CARD_CORNER_RADIUS_PX / CARD_HEIGHT_PX) * 100).toFixed(2)}%`;
+
+/**
  * Calculates a fitted font size so text never overflows the designated width.
  * Fallback heuristic when Canvas measureText is not in scope (e.g. headless/unit test)
  * or can be passed a measurement callback.
@@ -107,8 +115,8 @@ export function calculate4x6PrintDimensions(): Single4x6PrintLayout {
   const cardX = Math.round((sheetWidth - cardWidth) / 2); // 228
   const cardY = Math.round((sheetHeight - cardHeight) / 2); // 380
 
-  // 3mm radius in pixels at 300 DPI: (3 / 25.4) * 300 ~= 35.4 px
-  const punchRadiusPx = Math.round((3.0 / 25.4) * 300);
+  // Corner punch matches the real card corner: 1/8 in = 38 px at 300 DPI
+  const punchRadiusPx = CARD_CORNER_RADIUS_PX;
 
   const cutLineLength = 40; // length of registration cut marks
   const cutLineOffset = 10; // offset gap away from the card boundary

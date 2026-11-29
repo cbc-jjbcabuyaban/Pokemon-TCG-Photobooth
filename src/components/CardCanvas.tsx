@@ -6,7 +6,7 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { CardState, CardTemplateConfig } from '../types/card';
 import { renderCardToCanvas, getCachedTemplateImage, getTemplateOverlayUrl } from '../utils/canvasRenderer';
-import { CARD_WIDTH_PX, CARD_HEIGHT_PX } from '../utils/cardLogic';
+import { CARD_WIDTH_PX, CARD_HEIGHT_PX, CARD_CORNER_RADIUS_CSS } from '../utils/cardLogic';
 
 interface CardCanvasProps {
   cardState: CardState;
@@ -142,7 +142,8 @@ export const CardCanvas: React.FC<CardCanvasProps> = ({
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseUp}
           onWheel={handleWheel}
-          className="w-[330px] sm:w-[375px] md:w-[400px] aspect-[744/1040] rounded-[24px] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)] border border-zinc-800 bg-zinc-950 block"
+          style={{ borderRadius: CARD_CORNER_RADIUS_CSS }}
+          className="w-[330px] sm:w-[375px] md:w-[400px] aspect-[744/1040] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)] border border-zinc-800 bg-zinc-950 block"
         />
 
         {/* Animated Countdown Overlay (Pulses & scales sharply on 1 and 0) */}
@@ -157,7 +158,7 @@ export const CardCanvas: React.FC<CardCanvasProps> = ({
             : 'animate-countdown-tick';
 
           return (
-            <div className="absolute inset-0 rounded-[24px] bg-black/55 backdrop-blur-[2px] flex flex-col items-center justify-center pointer-events-none overflow-hidden">
+            <div style={{ borderRadius: CARD_CORNER_RADIUS_CSS }} className="absolute inset-0 bg-black/55 backdrop-blur-[2px] flex flex-col items-center justify-center pointer-events-none overflow-hidden">
               <div className="relative flex items-center justify-center">
                 {(isOne || isZero) && (
                   <div
