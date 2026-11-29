@@ -86,6 +86,8 @@ export interface CardState {
   sequenceNumber: string; // e.g. "042/150"
   weddingDate: string; // e.g. "11.05.2026"
   coupleNames: string; // e.g. "Sarah & David"
+  illusLine?: string; // card footer credit, e.g. "Illus. PokéBooth"
+  footerDate?: string; // card footer date; empty = use weddingDate
   photoUrl: string | null;
   photoFilename: string | null;
   photoTransform: PhotoTransform;

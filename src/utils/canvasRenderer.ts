@@ -318,8 +318,8 @@ function drawSupporterText(
   const footSize = mmToPx(1.75);
   const footLine = Math.round(footSize * 1.2);
   const footer: Array<{ text: string; font: string }> = [
-    { text: 'Illus. PokéBooth', font: `italic bold ${footSize}px ${CARD_FONT_STACK}` },
-    { text: cardState.weddingDate || '', font: `${footSize}px ${CARD_FONT_STACK}` },
+    { text: cardState.illusLine ?? 'Illus. PokéBooth', font: `italic bold ${footSize}px ${CARD_FONT_STACK}` },
+    { text: cardState.footerDate?.trim() || cardState.weddingDate || '', font: `${footSize}px ${CARD_FONT_STACK}` },
     { text: cardState.sequenceNumber || '001/150', font: `italic bold ${footSize}px ${CARD_FONT_STACK}` }
   ].filter((l) => l.text.trim());
 

@@ -57,6 +57,18 @@ export function calculateFitFontSize(
 }
 
 /**
+ * Next card number after a capture, keeping the set total and digit padding:
+ * "001/150" -> "002/150", "041/200" -> "042/200", "9" -> "10". Unreadable input starts at "001/150".
+ */
+export function nextCardNumber(current: string): string {
+  const match = /^\s*(\d+)\s*(?:\/\s*(\d+))?\s*$/.exec(current || '');
+  if (!match) return '001/150';
+  const width = match[1].length;
+  const next = String(parseInt(match[1], 10) + 1).padStart(width, '0');
+  return match[2] ? `${next}/${match[2]}` : next;
+}
+
+/**
  * Sanitizes and generates a clean archive filename for cards:
  * format: YYYYMMDD_HHmmss_GuestName.png
  */

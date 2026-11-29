@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import templateConfigData from './config/templates.json';
 import { CardState, CardTemplateConfig, RenderedCardRecord, TemplateId } from './types/card';
-import { generateCardFilename, CARD_WIDTH_PX, CARD_HEIGHT_PX } from './utils/cardLogic';
+import { generateCardFilename, nextCardNumber, CARD_WIDTH_PX, CARD_HEIGHT_PX } from './utils/cardLogic';
 import { renderCardToCanvas } from './utils/canvasRenderer';
 import { CardCanvas } from './components/CardCanvas';
 import { OperatorPanel } from './components/OperatorPanel';
@@ -97,6 +97,8 @@ export default function App() {
     sequenceNumber: '001/150',
     weddingDate: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_wedding_date')) || '11.05.2026',
     coupleNames: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_couple_names')) || 'Sarah & David Wedding',
+    illusLine: (typeof window !== 'undefined' ? localStorage.getItem('pokebooth_illus_line') : null) ?? 'Illus. PokéBooth',
+    footerDate: '',
     photoUrl: null,
     photoFilename: null,
     photoTransform: {
@@ -430,6 +432,9 @@ export default function App() {
       if (partial.weddingDate !== undefined) {
         localStorage.setItem('pokebooth_wedding_date', partial.weddingDate);
       }
+      if (partial.illusLine !== undefined) {
+        localStorage.setItem('pokebooth_illus_line', partial.illusLine);
+      }
     } catch {}
     setCardState((prev) => ({ ...prev, ...partial }));
   }, []);
@@ -730,8 +735,7 @@ export default function App() {
     if (!dataUrl) return;
 
     const filename = `LIVE_${Date.now()}_${cardState.guestName.replace(/[^a-zA-Z0-9]/g, '_') || 'Guest'}.png`;
-    const nextSeqNum = parseInt(cardState.sequenceNumber.split('/')[0], 10);
-    const nextSequence = `${String((isNaN(nextSeqNum) ? 0 : nextSeqNum) + 1).padStart(3, '0')}/150`;
+    const nextSequence = nextCardNumber(cardState.sequenceNumber);
 
     // 1. Display the captured frame immediately in memory before switching out of live view
     //    (prevents any blank flash or race with network upload/print!)
@@ -955,14 +959,7 @@ export default function App() {
         const data = await res.json();
         if (data.photo) {
           loadImage(data.photo.url, data.photo.filename);
-          setCardState((prev) => {
-            const currentSeq = parseInt(prev.sequenceNumber.split('/')[0], 10) || 42;
-            const nextSeq = String(currentSeq + 1).padStart(3, '0');
-            return {
-              ...prev,
-              sequenceNumber: `${nextSeq}/150`
-            };
-          });
+          setCardState((prev) => ({ ...prev, sequenceNumber: nextCardNumber(prev.sequenceNumber) }));
         }
       }
     } catch (err) {

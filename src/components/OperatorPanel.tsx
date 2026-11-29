@@ -259,6 +259,57 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
                     className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 focus:border-amber-400/80 rounded-lg text-xs text-white placeholder-zinc-600 focus:outline-none resize-none leading-relaxed transition-colors"
                   />
                 </div>
+
+                {/* Card Footer: Illus. line, date, card number (bottom-left of the card) */}
+                <div className="grid grid-cols-1 sm:grid-cols-[1.4fr_1fr_0.8fr] gap-2.5">
+                  <div className="space-y-1">
+                    <label htmlFor="illus-line-input" className="text-xs text-zinc-400 block">
+                      Illus. line
+                    </label>
+                    <input
+                      id="illus-line-input"
+                      type="text"
+                      value={cardState.illusLine ?? ''}
+                      onChange={(e) => onUpdateState({ illusLine: e.target.value })}
+                      placeholder="Illus. PokéBooth"
+                      maxLength={32}
+                      className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 focus:border-amber-400/80 rounded-lg text-sm text-white placeholder-zinc-600 focus:outline-none transition-colors"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="footer-date-input" className="text-xs text-zinc-400 block">
+                      Date
+                    </label>
+                    <input
+                      id="footer-date-input"
+                      type="text"
+                      value={cardState.footerDate ?? ''}
+                      onChange={(e) => onUpdateState({ footerDate: e.target.value })}
+                      placeholder={cardState.weddingDate || '11.05.2026'}
+                      title="Leave empty to use the Event Date"
+                      maxLength={24}
+                      className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 focus:border-amber-400/80 rounded-lg text-sm font-mono tabular-nums text-white placeholder-zinc-600 focus:outline-none transition-colors"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="card-number-input" className="text-xs text-zinc-400 block">
+                      Number
+                    </label>
+                    <input
+                      id="card-number-input"
+                      type="text"
+                      value={cardState.sequenceNumber}
+                      onChange={(e) => onUpdateState({ sequenceNumber: e.target.value })}
+                      placeholder="001/150"
+                      title="Goes up by one with each photo, keeping the total"
+                      maxLength={9}
+                      className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 focus:border-amber-400/80 rounded-lg text-sm font-mono tabular-nums text-white placeholder-zinc-600 focus:outline-none transition-colors"
+                    />
+                  </div>
+                </div>
+                <p className="text-[11px] text-zinc-500 -mt-2">
+                  Empty Date uses the Event Date. Number goes up by one with each photo.
+                </p>
               </div>
             )}
 

@@ -135,6 +135,8 @@ export const GuestDisplayScreen: React.FC = () => {
     sequenceNumber: '001/150',
     weddingDate: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_wedding_date')) || '11.05.2026',
     coupleNames: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_couple_names')) || 'Sarah & David Wedding',
+    illusLine: (typeof window !== 'undefined' ? localStorage.getItem('pokebooth_illus_line') : null) ?? 'Illus. PokéBooth',
+    footerDate: '',
     photoUrl: null,
     photoFilename: null,
     photoTransform: { zoom: 1.0, panX: 0, panY: 0, rotation: 0 },

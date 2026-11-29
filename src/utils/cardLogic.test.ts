@@ -14,8 +14,19 @@ import {
   calculateVideoDrawTransform,
   sanitizeGuestName,
   validateTemplateConfig,
-  createDefaultCustomTemplate
+  createDefaultCustomTemplate,
+  nextCardNumber
 } from './cardLogic';
+
+test('nextCardNumber keeps the set total and padding', () => {
+  assert.equal(nextCardNumber('001/150'), '002/150');
+  assert.equal(nextCardNumber('041/200'), '042/200');
+  assert.equal(nextCardNumber('099/120'), '100/120');
+  assert.equal(nextCardNumber('9'), '10');
+  assert.equal(nextCardNumber(' 07 / 30 '), '08/30');
+  assert.equal(nextCardNumber('SV-12'), '001/150');
+  assert.equal(nextCardNumber(''), '001/150');
+});
 
 test('calculateFitFontSize scales down long names', () => {
   const shortName = 'Ash';
