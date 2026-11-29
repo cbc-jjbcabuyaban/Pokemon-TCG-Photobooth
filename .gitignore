@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Guest photos and printed cards are event data, not source: never commit new ones.
+# (The demo files that came with the repo stay tracked.)
+incoming_photos/*
+rendered_cards/*
