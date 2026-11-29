@@ -280,6 +280,9 @@ export const GuestDisplayScreen: React.FC = () => {
   }, [toggleFullscreen]);
 
   const currentPhotoUrlRef = useRef<string | null>(null);
+  // Photo of the card the operator just saved: once saved, the guest screen goes back
+  // to capture mode (live camera) instead of staying on that photo.
+  const savedPhotoUrlRef = useRef<string | null>(null);
   const photoImageRef = useRef<HTMLImageElement | null>(null);
   const cardStateRef = useRef<CardState>(cardState);
   const currentTemplateRef = useRef<CardTemplateConfig>(currentTemplate);
@@ -445,6 +448,8 @@ export const GuestDisplayScreen: React.FC = () => {
           setCardState((prev) => ({ ...prev, isFlashing: false }));
         }, 150);
       } else if (msg.type === 'CARD_COMPLETED' && msg.payload?.renderedCard) {
+        savedPhotoUrlRef.current = currentPhotoUrlRef.current;
+        cardDirtyRef.current = true;
         setCompletedCard({
           record: msg.payload.renderedCard,
           qrDataUrl: msg.payload.qrDataUrl,
@@ -456,7 +461,7 @@ export const GuestDisplayScreen: React.FC = () => {
         if (celebrationTimeoutRef.current) clearTimeout(celebrationTimeoutRef.current);
         celebrationTimeoutRef.current = setTimeout(() => {
           setCompletedCard(null);
-        }, 14000);
+        }, 12000);
       } else if (msg.type === 'CAPTURE_FROM_GUEST') {
         const videoEl =
           videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0
@@ -573,7 +578,9 @@ export const GuestDisplayScreen: React.FC = () => {
         // The guest screen decides live view itself: the camera shows while guests pose
         // (no photo yet, or during the countdown); otherwise the photo or default art shows.
         const cs = cardStateRef.current;
-        const live = Boolean(videoEl && (!photoImageRef.current || (cs.countdownSeconds !== null && cs.countdownSeconds !== undefined)));
+        const photoSaved = Boolean(currentPhotoUrlRef.current && currentPhotoUrlRef.current === savedPhotoUrlRef.current);
+        const counting = cs.countdownSeconds !== null && cs.countdownSeconds !== undefined;
+        const live = Boolean(videoEl && (!photoImageRef.current || photoSaved || counting));
         if (ctx && (live || cardDirtyRef.current || now - lastDraw > 250)) {
           cardDirtyRef.current = false;
           lastDraw = now;
@@ -581,7 +588,7 @@ export const GuestDisplayScreen: React.FC = () => {
             ctx,
             { ...cs, isLiveViewActive: live },
             currentTemplateRef.current,
-            photoImageRef.current,
+            photoSaved ? null : photoImageRef.current,
             videoEl
           );
         }
@@ -829,88 +836,33 @@ export const GuestDisplayScreen: React.FC = () => {
             </div>
           )}
 
-          {/* LARGE 8-BIT RETRO COUNTDOWN RETICLE & PROMPT */}
+          {/* SMALL COUNTDOWN BADGE: the live camera stays fully visible while it counts */}
           {cardState.countdownSeconds !== null && cardState.countdownSeconds >= 0 && (() => {
             const sec = cardState.countdownSeconds;
             const isZero = sec === 0;
-            const isOne = sec === 1;
-            const animClass = isZero
-              ? 'animate-countdown-zero'
-              : isOne
-              ? 'animate-countdown-one'
-              : 'animate-countdown-tick';
-
             return (
-              <div className="absolute inset-0 bg-black/82 backdrop-blur-sm flex flex-col items-center justify-center text-center p-4 sm:p-8 z-30 overflow-hidden">
-                {/* Spinning Stadium Target Ring with Shockwave & Animated Core */}
-                <div className="relative flex items-center justify-center">
-                  {/* Expanding Shockwave Ring on 1 and 0 */}
-                  {(isOne || isZero) && (
-                    <div
-                      key={`wave-${sec}`}
-                      className={`absolute w-40 h-40 sm:w-56 sm:h-56 md:w-72 md:h-72 rounded-full border-4 sm:border-8 pointer-events-none animate-countdown-shockwave ${
-                        isZero
-                          ? 'border-white shadow-[0_0_50px_rgba(255,255,255,0.95)]'
-                          : 'border-amber-400 shadow-[0_0_40px_rgba(251,191,36,0.85)]'
-                      }`}
-                    />
-                  )}
-
-                  <div
-                    className={`w-48 h-48 sm:w-64 sm:h-64 md:w-80 md:h-80 border-4 sm:border-8 border-dashed rounded-full animate-spin transition-colors duration-150 ${
-                      isZero
-                        ? 'border-white'
-                        : isOne
-                        ? 'border-orange-400'
-                        : 'border-amber-400'
-                    }`}
-                    style={{ animationDuration: isZero ? '2s' : isOne ? '3.5s' : '6s' }}
-                  />
-
-                  <div
-                    key={`core-${sec}`}
-                    className={`absolute w-32 h-32 sm:w-44 sm:h-44 md:w-56 md:h-56 rounded-full border-4 sm:border-6 flex items-center justify-center ${animClass} ${
-                      isZero
-                        ? 'bg-amber-400 border-white shadow-[0_0_70px_rgba(255,255,255,0.9)]'
-                        : isOne
-                        ? 'bg-slate-950 border-amber-300 shadow-[0_0_60px_rgba(245,158,11,0.9)]'
-                        : 'bg-slate-950 border-white shadow-[0_0_40px_rgba(245,158,11,0.55)]'
-                    }`}
-                  >
-                    <span
-                      className={`text-6xl sm:text-8xl md:text-9xl font-pixel tracking-tight ${
-                        isZero
-                          ? 'text-slate-950 drop-shadow-[0_3px_0_rgba(255,255,255,0.6)]'
-                          : isOne
-                          ? 'text-amber-300 drop-shadow-[0_4px_0_#000]'
-                          : 'text-amber-300 drop-shadow-[0_4px_0_#000]'
-                      }`}
-                    >
-                      {sec}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Bold High-Impact 8-Bit Callout */}
+              <div className="absolute top-3 right-3 z-30 flex flex-col items-center gap-1 pointer-events-none">
                 <div
-                  key={`label-${sec}`}
-                  className={`mt-6 sm:mt-8 px-6 sm:px-10 py-3 sm:py-4 font-pixel text-xs sm:text-sm md:text-lg tracking-wider uppercase border-4 border-black rounded-2xl shadow-[4px_4px_0_#000] flex items-center gap-3 ${
+                  key={`count-${sec}`}
+                  className={`w-14 h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 rounded-full border-4 flex items-center justify-center shadow-[0_4px_14px_rgba(0,0,0,0.55)] ${
                     isZero
-                      ? 'bg-amber-400 text-black animate-countdown-zero'
-                      : isOne
-                      ? 'bg-orange-500 text-white animate-countdown-one'
-                      : 'bg-red-600 text-white'
+                      ? 'bg-amber-400 border-white animate-countdown-zero'
+                      : sec === 1
+                      ? 'bg-slate-950/85 border-amber-300 animate-countdown-one'
+                      : 'bg-slate-950/85 border-white animate-countdown-tick'
                   }`}
                 >
-                  <Camera className="w-5 h-5 sm:w-6 sm:h-6 animate-bounce" />
-                  <span>
-                    {isZero
-                      ? 'CHEESE!'
-                      : isOne
-                      ? 'SMILE FOR THE CAMERA!'
-                      : 'STRIKE YOUR SIGNATURE POSE!'}
-                  </span>
+                  {isZero ? (
+                    <Camera className="w-6 h-6 sm:w-8 sm:h-8 text-slate-950" />
+                  ) : (
+                    <span className="text-2xl sm:text-3xl md:text-4xl font-pixel text-amber-300 drop-shadow-[0_2px_0_#000]">
+                      {sec}
+                    </span>
+                  )}
                 </div>
+                <span className="px-2 py-0.5 rounded-md bg-slate-950/80 text-[9px] sm:text-[10px] font-pixel text-white tracking-wider uppercase">
+                  {isZero ? 'Cheese!' : 'Smile!'}
+                </span>
               </div>
             );
           })()}
@@ -966,66 +918,32 @@ export const GuestDisplayScreen: React.FC = () => {
         </div>
       </footer>
 
-      {/* LARGE 8-BIT RETRO CELEBRATION & DOWNLOAD MODAL */}
+      {/* SAVED NOTICE: small corner card with the download QR. Not blocking: the guest
+          screen is already back in capture mode behind it. Tap to close. */}
       {completedCard && (
-        <div
+        <button
+          type="button"
           onClick={() => setCompletedCard(null)}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 cursor-pointer animate-in fade-in zoom-in-95 duration-200"
+          className="fixed z-50 right-3 sm:right-6 bottom-24 sm:bottom-28 w-44 sm:w-56 bg-[#101626]/95 border-4 border-black outline-2 outline-[#ffcb05] rounded-2xl p-3 sm:p-4 text-center shadow-[6px_6px_0_#000] cursor-pointer animate-in fade-in slide-in-from-right-4 duration-200"
+          title="Close"
         >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-[#101626] border-4 border-black outline-4 outline-[#ffcb05] rounded-3xl p-6 sm:p-10 max-w-md sm:max-w-xl md:max-w-2xl w-full text-center space-y-5 sm:space-y-6 shadow-[10px_10px_0_#000]"
-          >
-            {/* Header Badge */}
-            <div className="flex items-center justify-center gap-2.5 text-amber-400">
-              <PokeballEmblem className="w-6 h-6 sm:w-8 sm:h-8" />
-              <span className="text-[10px] sm:text-xs md:text-sm font-pixel text-amber-300 tracking-wider uppercase">
-                ★ NEW TCG ENTRY REGISTERED ★
-              </span>
-              <PokeballEmblem className="w-6 h-6 sm:w-8 sm:h-8" />
-            </div>
-
-            {/* Guest Inscription Heading */}
-            <div>
-              <p className="text-[10px] sm:text-xs font-pixel text-sky-400 uppercase tracking-wider">
-                COLLECTOR'S EDITION
-              </p>
-              <h2 className="text-xl sm:text-3xl md:text-4xl font-pixel text-white mt-2 tracking-tight">
-                {completedCard.record.guestName}
-              </h2>
-            </div>
-
-            {/* High-Visibility QR Code (Instantly scannable from distance) */}
-            {completedCard.qrDataUrl && (
-              <div className="p-4 sm:p-6 bg-white rounded-2xl sm:rounded-3xl shadow-2xl inline-block mx-auto border-4 border-black">
-                <img
-                  src={completedCard.qrDataUrl}
-                  alt="Card Download QR Code"
-                  className="w-48 h-48 sm:w-64 sm:h-64 md:w-80 md:h-80 block mx-auto object-contain"
-                />
-              </div>
-            )}
-
-            {/* Scan Instructions */}
-            <div className="space-y-1.5">
-              <p className="text-xs sm:text-sm md:text-base font-pixel text-amber-300 uppercase tracking-wide">
-                ▶ SCAN QR CODE WITH PHONE CAMERA
-              </p>
-              <p className="text-xs sm:text-sm text-zinc-300 font-sans">
-                Your 300 DPI keepsake is archived and ready for instant download
-              </p>
-            </div>
-
-            {/* Return Button */}
-            <button
-              type="button"
-              onClick={() => setCompletedCard(null)}
-              className="w-full h-12 sm:h-14 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-pixel text-xs sm:text-sm uppercase rounded-xl border-3 border-black shadow-[4px_4px_0_#000] transition-colors cursor-pointer"
-            >
-              RETURN TO LIVE VIEW
-            </button>
-          </div>
-        </div>
+          <span className="block text-[9px] sm:text-[10px] font-pixel text-amber-300 uppercase tracking-wider">
+            ★ Card saved ★
+          </span>
+          <span className="block mt-1 text-xs sm:text-sm font-bold text-white truncate">
+            {completedCard.record.guestName}
+          </span>
+          {completedCard.qrDataUrl && (
+            <img
+              src={completedCard.qrDataUrl}
+              alt="Scan to download your card"
+              className="mt-2 w-full aspect-square bg-white rounded-lg p-1.5 object-contain"
+            />
+          )}
+          <span className="block mt-2 text-[9px] sm:text-[10px] font-pixel text-sky-300 uppercase">
+            Scan to download
+          </span>
+        </button>
       )}
     </div>
   );
