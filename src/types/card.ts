@@ -50,6 +50,8 @@ export interface CardTemplateConfig {
   footerNumberBox?: BoundingBox;
   footerColor?: string;
   showCopyright?: boolean; // draw the couple/date copyright line on the bottom rim
+  // Where an optional event logo sits (centre point, max width/height at 100% size), card px
+  logoAnchor?: { cx: number; cy: number; width: number; maxHeight: number };
 }
 
 export interface PhotoTransform {
@@ -95,6 +97,9 @@ export interface CardState {
   coupleNames: string; // e.g. "Sarah & David"
   illusLine?: string; // card footer credit, e.g. "Illus. PokéBooth"
   footerDate?: string; // card footer date; empty = use weddingDate
+  eventLogoUrl?: string | null; // optional event/couple logo placed right-middle on the card
+  showEventLogo?: boolean; // default true when a logo is set
+  eventLogoScale?: number; // 0.5 - 1.5, default 1
   photoUrl: string | null;
   photoFilename: string | null;
   photoTransform: PhotoTransform;

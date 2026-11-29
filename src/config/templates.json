@@ -177,7 +177,13 @@
       "flavorText": "You may play only 1 Supporter card during your turn.",
       "foilEffect": "none",
       "overlayImageUrl": "/templates/trainer_supporter_frame.png?v=7",
-      "hideDefaultFrame": true
+      "hideDefaultFrame": true,
+      "logoAnchor": {
+        "cx": 560,
+        "cy": 510,
+        "width": 280,
+        "maxHeight": 120
+      }
     },
     {
       "themeColor": "#f97316",
@@ -349,7 +355,13 @@
       "nameAlign": "left",
       "footerLayout": "stack2",
       "footerColor": "#3a2f12",
-      "showCopyright": false
+      "showCopyright": false,
+      "logoAnchor": {
+        "cx": 540,
+        "cy": 520,
+        "width": 260,
+        "maxHeight": 110
+      }
     },
     {
       "themeColor": "#f97316",
@@ -527,7 +539,13 @@
       "nameAlign": "center",
       "footerLayout": "line",
       "footerColor": "#f2f2f2",
-      "showCopyright": false
+      "showCopyright": false,
+      "logoAnchor": {
+        "cx": 530,
+        "cy": 555,
+        "width": 250,
+        "maxHeight": 105
+      }
     }
   ]
 }

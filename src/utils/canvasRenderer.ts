@@ -249,6 +249,39 @@ function drawOutlinedText(
   ctx.fillText(text, x, y);
 }
 
+/**
+ * Optional event logo (e.g. the couple's names as a set-style logo), placed right-middle
+ * on the card like a set logo, using the layout's logoAnchor. Drawn above the frame and
+ * photo, below the card text.
+ */
+function drawEventLogo(ctx: CanvasRenderingContext2D, cardState: CardState, template: CardTemplateConfig) {
+  if (!cardState.eventLogoUrl || cardState.showEventLogo === false) return;
+  const img = getCachedTemplateImage(cardState.eventLogoUrl);
+  if (!isImageReady(img)) return;
+  const a = template.logoAnchor ?? {
+    cx: Math.round(CARD_WIDTH_PX * 0.73),
+    cy: Math.round(CARD_HEIGHT_PX * 0.5),
+    width: 270,
+    maxHeight: 115
+  };
+  const scale = Math.min(1.5, Math.max(0.5, cardState.eventLogoScale ?? 1));
+  let w = a.width * scale;
+  let h = (w * img.naturalHeight) / img.naturalWidth;
+  if (h > a.maxHeight * scale) {
+    h = a.maxHeight * scale;
+    w = (h * img.naturalWidth) / img.naturalHeight;
+  }
+  // centred on the anchor, but never past the card's right edge
+  const x = Math.min(CARD_WIDTH_PX - 26 - w, a.cx - w / 2);
+  const y = a.cy - h / 2;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
+  ctx.drawImage(img, x, y, w, h);
+  ctx.restore();
+}
+
 /** Templates whose text is drawn by drawTrainerText (the built-in Supporter and frames that declare a textStyle). */
 function usesTrainerText(template: CardTemplateConfig): boolean {
   return template.id === 'supporter' || Boolean(template.textStyle);
@@ -780,6 +813,9 @@ export function renderCardToCanvas(
     }
     ctx.restore();
   }
+
+  // Optional event logo, right-middle on the card (above frame and photo, below text)
+  drawEventLogo(ctx, cardState, template);
 
   // -------------------------------------------------------------
   // LAYER 4-7: HEADER, STATS, ATTACKS, AND FOOTER (OVERLAYS)

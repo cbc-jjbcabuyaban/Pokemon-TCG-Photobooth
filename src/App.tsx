@@ -29,6 +29,30 @@ const builtInTemplates = templateConfigData.templates as CardTemplateConfig[];
 // Auto-load only photos taken since the operator screen opened; older files in
 // ./incoming_photos (previous sessions, demo files) leave the default card art showing.
 const SESSION_STARTED_AT = Date.now();
+
+const EVENT_LOGO_STORAGE_KEY = 'pokebooth_event_logo';
+
+/** Reads an uploaded logo and scales it down (max 900 px wide) to a PNG data URL. */
+function logoFileToDataUrl(file: File): Promise<string | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 900 / (img.naturalWidth || 900));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round((img.naturalWidth || 900) * scale));
+      c.height = Math.max(1, Math.round((img.naturalHeight || 300) * scale));
+      c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/png'));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
 const isFromThisSession = (photo: { timestamp?: number }) =>
   typeof photo.timestamp === 'number' && photo.timestamp >= SESSION_STARTED_AT - 2000;
 
@@ -105,6 +129,9 @@ export default function App() {
     coupleNames: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_couple_names')) || 'Sarah & David Wedding',
     illusLine: (typeof window !== 'undefined' ? localStorage.getItem('pokebooth_illus_line') : null) ?? 'Illus. PokéBooth',
     footerDate: '',
+    eventLogoUrl: null,
+    showEventLogo: (typeof window !== 'undefined' ? localStorage.getItem('pokebooth_event_logo_show') : null) !== 'false',
+    eventLogoScale: Number((typeof window !== 'undefined' ? localStorage.getItem('pokebooth_event_logo_scale') : null) || 1),
     photoUrl: null,
     photoFilename: null,
     photoTransform: {
@@ -455,6 +482,12 @@ export default function App() {
       }
       if (partial.illusLine !== undefined) {
         localStorage.setItem('pokebooth_illus_line', partial.illusLine);
+      }
+      if (partial.showEventLogo !== undefined) {
+        localStorage.setItem('pokebooth_event_logo_show', String(partial.showEventLogo));
+      }
+      if (partial.eventLogoScale !== undefined) {
+        localStorage.setItem('pokebooth_event_logo_scale', String(partial.eventLogoScale));
       }
     } catch {}
     setCardState((prev) => ({ ...prev, ...partial }));
@@ -1112,6 +1145,52 @@ export default function App() {
     });
   }, [cardState, currentTemplate]);
 
+  // ---- Event logo -------------------------------------------------------------
+  // The logo image is kept in this browser (localStorage) and re-uploaded to the server
+  // each time the operator screen opens, so it survives server restarts (e.g. Render's
+  // free plan, which forgets uploaded files). The card state only carries its URL.
+  const uploadEventLogo = useCallback(async (dataUrl: string) => {
+    try {
+      const res = await fetch('/api/templates/upload-overlay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dataUrl, filename: 'event_logo.png' })
+      });
+      const data = res.ok ? await res.json() : null;
+      if (data?.url) {
+        handleUpdateState({ eventLogoUrl: data.url });
+        return;
+      }
+    } catch {}
+    // Server unreachable: show it on this screen only
+    handleUpdateState({ eventLogoUrl: dataUrl });
+  }, [handleUpdateState]);
+
+  useEffect(() => {
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(EVENT_LOGO_STORAGE_KEY);
+    } catch {}
+    if (stored) uploadEventLogo(stored);
+  }, [uploadEventLogo]);
+
+  const handleEventLogoFile = useCallback(async (file: File) => {
+    const dataUrl = await logoFileToDataUrl(file);
+    if (!dataUrl) return;
+    try {
+      localStorage.setItem(EVENT_LOGO_STORAGE_KEY, dataUrl);
+    } catch {}
+    handleUpdateState({ showEventLogo: true });
+    await uploadEventLogo(dataUrl);
+  }, [handleUpdateState, uploadEventLogo]);
+
+  const handleRemoveEventLogo = useCallback(() => {
+    try {
+      localStorage.removeItem(EVENT_LOGO_STORAGE_KEY);
+    } catch {}
+    handleUpdateState({ eventLogoUrl: null });
+  }, [handleUpdateState]);
+
   // Latest values for the sync listener below, so it can stay subscribed once
   // instead of reconnecting on every state change.
   const syncRefs = useRef({ cardState, currentTemplate, handleStartCountdown, loadImage });
@@ -1240,6 +1319,8 @@ export default function App() {
             onDeleteTemplate={handleDeleteTemplate}
             onRestoreTemplates={handleRestoreTemplates}
             onRemovePhotoBackground={handleApplyPhotoBackgroundRemoval}
+            onUploadEventLogo={handleEventLogoFile}
+            onRemoveEventLogo={handleRemoveEventLogo}
             isRemovingPhotoBg={isRemovingPhotoBg}
             backdropSlot={
               <ChromaKeyControls

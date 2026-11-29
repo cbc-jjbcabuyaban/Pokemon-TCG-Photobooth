@@ -54,6 +54,19 @@ export const CardCanvas: React.FC<CardCanvasProps> = ({
     };
   }, [template.id, template.overlayImageUrl, template.backgroundImageUrl]);
 
+  // Redraw once the event logo image has loaded
+  useEffect(() => {
+    if (!cardState.eventLogoUrl) return;
+    let active = true;
+    const img = getCachedTemplateImage(cardState.eventLogoUrl, () => {
+      if (active) setTemplateAssetCounter((c) => c + 1);
+    });
+    if (img && img.complete) setTemplateAssetCounter((c) => c + 1);
+    return () => {
+      active = false;
+    };
+  }, [cardState.eventLogoUrl]);
+
   // Redraw 300 DPI canvas whenever state changes or continuously during live view
   useEffect(() => {
     const canvas = renderCanvasRef.current;

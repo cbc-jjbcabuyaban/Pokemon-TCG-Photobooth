@@ -24,6 +24,8 @@ interface OperatorPanelProps {
   onRemovePhotoBackground?: () => void;
   isRemovingPhotoBg?: boolean;
   backdropSlot?: React.ReactNode;
+  onUploadEventLogo?: (file: File) => void;
+  onRemoveEventLogo?: () => void;
 }
 
 export const OperatorPanel: React.FC<OperatorPanelProps> = ({
@@ -42,7 +44,9 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
   onRestoreTemplates,
   onRemovePhotoBackground,
   isRemovingPhotoBg = false,
-  backdropSlot
+  backdropSlot,
+  onUploadEventLogo,
+  onRemoveEventLogo
 }) => {
   const [activeTab, setActiveTab] = useState<'card' | 'photo'>('card');
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -310,6 +314,81 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
                 <p className="text-[11px] text-zinc-500 -mt-2">
                   Empty Date uses the Event Date. Number goes up by one with each photo.
                 </p>
+
+                {/* Event logo: optional set-style logo, right-middle on the card */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-zinc-400">Event logo</span>
+                    {cardState.eventLogoUrl && onRemoveEventLogo && (
+                      <button
+                        type="button"
+                        onClick={onRemoveEventLogo}
+                        className="text-[11px] text-zinc-500 hover:text-rose-400 cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  {cardState.eventLogoUrl && (
+                    <>
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={cardState.eventLogoUrl}
+                          alt="Event logo"
+                          className="h-10 max-w-[45%] object-contain bg-zinc-950 border border-zinc-800 rounded-md p-1"
+                        />
+                        <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={cardState.showEventLogo !== false}
+                            onChange={(e) => onUpdateState({ showEventLogo: e.target.checked })}
+                            className="accent-amber-400 w-3.5 h-3.5 cursor-pointer"
+                          />
+                          Show on card
+                        </label>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <label htmlFor="event-logo-size" className="text-xs text-zinc-400 w-8">
+                          Size
+                        </label>
+                        <input
+                          id="event-logo-size"
+                          type="range"
+                          min={0.5}
+                          max={1.5}
+                          step={0.05}
+                          value={cardState.eventLogoScale ?? 1}
+                          onChange={(e) => onUpdateState({ eventLogoScale: parseFloat(e.target.value) })}
+                          className="flex-1 accent-amber-400 cursor-pointer"
+                        />
+                        <span className="text-[11px] font-mono tabular-nums text-zinc-500 w-10 text-right">
+                          {Math.round((cardState.eventLogoScale ?? 1) * 100)}%
+                        </span>
+                      </div>
+                    </>
+                  )}
+                  {onUploadEventLogo && (
+                    <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-zinc-800 hover:border-amber-400/60 text-xs text-zinc-300 hover:text-white cursor-pointer transition-colors">
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{cardState.eventLogoUrl ? 'Replace logo' : 'Upload logo'}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/webp,image/svg+xml,image/jpeg"
+                        className="sr-only"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) onUploadEventLogo(f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  )}
+                  {!cardState.eventLogoUrl && (
+                    <p className="text-[11px] text-zinc-500">
+                      Optional. A PNG with a transparent background works best; it sits on the right-middle of the card.
+                    </p>
+                  )}
+                </div>
               </div>
             )}
 

@@ -55,10 +55,11 @@ export const PrintModal: React.FC<PrintModalProps> = ({
       getCachedTemplateImage(template.backgroundImageUrl, onLoaded);
     }
     getCachedTemplateImage(CARD_PLACEHOLDER_URL, onLoaded);
+    if (cardState.eventLogoUrl) getCachedTemplateImage(cardState.eventLogoUrl, onLoaded);
     return () => {
       active = false;
     };
-  }, [isOpen, template.id, template.overlayImageUrl, template.backgroundImageUrl]);
+  }, [isOpen, template.id, template.overlayImageUrl, template.backgroundImageUrl, cardState.eventLogoUrl]);
 
   // Render a guaranteed fresh 300 DPI master card + imposition sheet whenever modal opens or card data/photo updates
   useEffect(() => {

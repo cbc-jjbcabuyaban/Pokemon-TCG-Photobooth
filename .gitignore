@@ -11,3 +11,5 @@ coverage/
 # (The demo files that came with the repo stay tracked.)
 incoming_photos/*
 rendered_cards/*
+# Uploaded logos and custom layouts saved by the server at runtime (not public/templates)
+/templates/

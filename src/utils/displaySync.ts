@@ -82,6 +82,7 @@ function slimMessage(message: DisplaySyncMessage): DisplaySyncMessage {
     const cs = { ...payload.cardState };
     // undefined (not null) = "unchanged": receivers keep the photo they have
     if (isHeavyDataUrl(cs.photoUrl)) cs.photoUrl = undefined as unknown as string | null;
+    if (isHeavyDataUrl(cs.eventLogoUrl, MAX_INLINE_IMAGE_CHARS)) cs.eventLogoUrl = undefined;
     if (cs.chromaKey && isHeavyDataUrl(cs.chromaKey.customBackgroundUrl, MAX_INLINE_IMAGE_CHARS)) {
       cs.chromaKey = { ...cs.chromaKey, customBackgroundUrl: null };
     }
