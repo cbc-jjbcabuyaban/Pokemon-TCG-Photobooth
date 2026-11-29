@@ -51,12 +51,13 @@ test('calculate4x6PrintDimensions produces accurate 300 DPI single card centerin
 
   assert.equal(layout.sheetWidth, 1200);
   assert.equal(layout.sheetHeight, 1800);
-  assert.equal(layout.cardWidth, 750);
-  assert.equal(layout.cardHeight, 1050);
+  // Real card size: 63 x 88 mm at 300 DPI
+  assert.equal(layout.cardWidth, 744);
+  assert.equal(layout.cardHeight, 1040);
 
-  // Check card centering: (1200 - 750)/2 = 225, (1800 - 1050)/2 = 375
-  assert.equal(layout.cardX, 225);
-  assert.equal(layout.cardY, 375);
+  // Check card centering: (1200 - 744)/2 = 228, (1800 - 1040)/2 = 380
+  assert.equal(layout.cardX, 228);
+  assert.equal(layout.cardY, 380);
 
   // 8 cut marks (2 at each corner)
   assert.equal(layout.cutMarks.length, 8);
@@ -77,8 +78,8 @@ test('calculateGangSheetLayout produces valid 2-up placement on 4x6 landscape', 
     assert.ok(slot.y >= 0);
     assert.ok(slot.x + slot.width <= layout.sheetWidth);
     assert.ok(slot.y + slot.height <= layout.sheetHeight);
-    assert.equal(slot.width, 750);
-    assert.equal(slot.height, 1050);
+    assert.equal(slot.width, 744);
+    assert.equal(slot.height, 1040);
   }
 
   // Slot 1 must be to the right of Slot 0

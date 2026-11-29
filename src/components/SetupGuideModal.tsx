@@ -126,10 +126,10 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
             </h3>
             <div className="bg-zinc-950 p-4 rounded-xl border border-zinc-800 space-y-2 text-xs">
               <p className="text-zinc-300">
-                The 300 DPI card renderer uses an exact <strong>750 × 1050 px</strong> canvas (2.5 × 3.5 in). Layers are drawn in this strict bottom-to-top order:
+                The 300 DPI card renderer uses an exact <strong>744 × 1040 px</strong> canvas (63 × 88 mm, real card size). Layers are drawn in this strict bottom-to-top order:
               </p>
               <ol className="list-decimal list-inside space-y-1.5 text-zinc-400 font-mono text-[11px]">
-                <li><strong className="text-zinc-200">Layer 1 (Base Frame):</strong> Outer card body with 28px rounded corners (Yellow Classic, Supporter Silver, or GX Holo).</li>
+                <li><strong className="text-zinc-200">Layer 1 (Base Frame):</strong> Outer card body with 3 mm (35px) rounded corners (Yellow Classic, Supporter Silver, or GX Holo).</li>
                 <li><strong className="text-zinc-200">Layer 2 (User Photo):</strong> Clipped to <code className="text-purple-300">template.artWindow</code> bounding box. User pan/zoom/rotation applied.</li>
                 <li><strong className="text-zinc-200">Layer 3 (Art Window Bevel):</strong> Inner drop shadow &amp; outer bevel border enclosing the photograph.</li>
                 <li><strong className="text-zinc-200">Layer 4 (Header &amp; Guest Name):</strong> Auto-fit font scaling via <code className="text-purple-300">ctx.measureText</code>, Stage badge, HP number, and Energy badge.</li>

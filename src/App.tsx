@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import templateConfigData from './config/templates.json';
 import { CardState, CardTemplateConfig, RenderedCardRecord, TemplateId } from './types/card';
-import { generateCardFilename } from './utils/cardLogic';
+import { generateCardFilename, CARD_WIDTH_PX, CARD_HEIGHT_PX } from './utils/cardLogic';
 import { renderCardToCanvas } from './utils/canvasRenderer';
 import { CardCanvas } from './components/CardCanvas';
 import { OperatorPanel } from './components/OperatorPanel';
@@ -89,12 +89,12 @@ export default function App() {
     guestName: 'Wedding Celebration',
     templateId: 'supporter',
     stage: 'SUPPORTER',
-    hp: 'Bride & Groom',
+    hp: '',
     selectedAttackIndex: 0,
     customAttackDamage: '',
     customAttackDescription: 'Raise your champagne glass. Flip a coin. If heads, this attack does 40 more damage for each guest cheering at the table.',
     flavorText: 'You may play only 1 Supporter card during your turn.',
-    sequenceNumber: '240/198',
+    sequenceNumber: '001/150',
     weddingDate: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_wedding_date')) || '11.05.2026',
     coupleNames: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_couple_names')) || 'Sarah & David Wedding',
     photoUrl: null,
@@ -859,8 +859,8 @@ export default function App() {
     try {
       // Render a fresh, clean 300 DPI master canvas directly from latest photoImage & cardState
       const exportCanvas = document.createElement('canvas');
-      exportCanvas.width = 750;
-      exportCanvas.height = 1050;
+      exportCanvas.width = CARD_WIDTH_PX;
+      exportCanvas.height = CARD_HEIGHT_PX;
       const exportCtx = exportCanvas.getContext('2d');
       let dataUrl: string;
 

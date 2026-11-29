@@ -8,8 +8,23 @@ import {
   calculateFitFontSize,
   calculatePhotoDrawTransform,
   calculate4x6PrintDimensions,
-  calculateGangSheetLayout
+  calculateGangSheetLayout,
+  CARD_WIDTH_PX,
+  CARD_HEIGHT_PX,
+  CARD_DPI
 } from './cardLogic';
+
+/** Real cards are set in Gill Sans. Gill Sans MT ships with Windows/Office; Cabin is a free look-alike. */
+export const CARD_FONT_STACK = '"Gill Sans MT", "Gill Sans", "Gill Sans Nova", Cabin, "Segoe UI", sans-serif';
+
+const SUPPORTER_FRAME_URL = '/templates/trainer_supporter_frame.png?v=7';
+
+/** Frame image drawn over the photo for a template (built-in Supporter falls back to the Trainer frame). */
+export function getTemplateOverlayUrl(template: CardTemplateConfig): string | undefined {
+  return template.overlayImageUrl || (template.id === 'supporter' ? SUPPORTER_FRAME_URL : undefined);
+}
+
+const mmToPx = (mm: number) => Math.round((mm / 25.4) * CARD_DPI);
 import {
   processChromaKeyFrame,
   renderVirtualBackground,
@@ -207,7 +222,130 @@ function wrapText(
 }
 
 /**
- * Main function: Renders complete 750 x 1050 px (300 DPI) Pokémon TCG card
+ * Draws text with an outline behind it so it stays readable over any photo.
+ */
+function drawOutlinedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  fill: string,
+  stroke: string,
+  strokeWidth: number
+) {
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = strokeWidth;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fill;
+  ctx.fillText(text, x, y);
+}
+
+/**
+ * Full-art Trainer Supporter text, placed in the zones measured from the real card frame:
+ * name in the grey name bar, effect text over the photo, Illus./date/number footer
+ * at the bottom left, copyright on the bottom rim. The rule box is part of the frame image.
+ */
+function drawSupporterText(
+  ctx: CanvasRenderingContext2D,
+  cardState: CardState,
+  template: CardTemplateConfig,
+  cardWidth: number,
+  cardHeight: number
+) {
+  // --- Name bar: Gill Sans Bold, 4.4 mm, shrinks to fit ---
+  const hb = template.headerBox;
+  const name = cardState.guestName.trim() || 'Wedding Celebration';
+  const subtitle = (cardState.hp || '').trim();
+  const padX = 22;
+  const midY = hb.y + hb.height / 2 + 2;
+
+  ctx.save();
+  ctx.textBaseline = 'middle';
+
+  let subtitleSpace = 0;
+  if (subtitle) {
+    ctx.font = `italic 26px ${CARD_FONT_STACK}`;
+    subtitleSpace = ctx.measureText(subtitle).width + 24;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#3f4652';
+    ctx.fillText(subtitle, hb.x + hb.width - padX, midY);
+  }
+
+  const nameSize = calculateFitFontSize(name, hb.width - padX * 2 - subtitleSpace, mmToPx(4.4), 26, (size) => {
+    ctx.font = `bold ${size}px ${CARD_FONT_STACK}`;
+    return ctx.measureText(name).width;
+  });
+  ctx.font = `bold ${nameSize}px ${CARD_FONT_STACK}`;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#111317';
+  ctx.fillText(name, hb.x + padX, midY);
+  ctx.restore();
+
+  // --- Effect text: Gill Sans, 2.55 mm, white with dark outline, bottom-aligned above the rule box ---
+  const ab = template.attacksBox;
+  const presetIndex = Math.min(Math.max(0, cardState.selectedAttackIndex || 0), template.presetAttacks.length - 1);
+  const effect = cardState.customAttackDescription
+    ? cardState.customAttackDescription
+    : template.presetAttacks[presetIndex]?.description || '';
+
+  if (effect.trim()) {
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    let size = mmToPx(2.55);
+    let lines: string[] = [];
+    let lineHeight = 0;
+    for (; size >= 20; size -= 1) {
+      ctx.font = `${size}px ${CARD_FONT_STACK}`;
+      lineHeight = Math.round(size * 1.18);
+      lines = wrapText(ctx, effect.trim(), ab.width);
+      if (lines.length * lineHeight <= ab.height) break;
+    }
+    const maxLines = Math.max(1, Math.floor(ab.height / lineHeight));
+    const shown = lines.slice(0, maxLines);
+    const startY = ab.y + ab.height - shown.length * lineHeight;
+    shown.forEach((line, i) => {
+      drawOutlinedText(ctx, line, ab.x, startY + i * lineHeight, '#ffffff', 'rgba(10, 12, 16, 0.9)', Math.max(4, size * 0.2));
+    });
+    ctx.restore();
+  }
+
+  // --- Footer: Illus. line, event date, card number (Gill Sans Bold Italic, 1.75 mm) ---
+  const fb = template.footerBox;
+  const footSize = mmToPx(1.75);
+  const footLine = Math.round(footSize * 1.2);
+  const footer: Array<{ text: string; font: string }> = [
+    { text: 'Illus. PokéBooth', font: `italic bold ${footSize}px ${CARD_FONT_STACK}` },
+    { text: cardState.weddingDate || '', font: `${footSize}px ${CARD_FONT_STACK}` },
+    { text: cardState.sequenceNumber || '001/150', font: `italic bold ${footSize}px ${CARD_FONT_STACK}` }
+  ].filter((l) => l.text.trim());
+
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'bottom';
+  footer.forEach((line, i) => {
+    ctx.font = line.font;
+    const y = fb.y + fb.height - (footer.length - 1 - i) * footLine;
+    drawOutlinedText(ctx, line.text, fb.x, y, '#ffffff', 'rgba(10, 12, 16, 0.85)', 4);
+  });
+  ctx.restore();
+
+  // --- Copyright line on the silver bottom rim ---
+  const coupleText = cardState.coupleNames || 'Sarah & David Wedding';
+  const dateText = cardState.weddingDate || '';
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `13px ${CARD_FONT_STACK}`;
+  ctx.fillStyle = '#3a3f47';
+  ctx.fillText(`©${new Date().getFullYear()} ${coupleText}${dateText ? ` • ${dateText}` : ''}`, cardWidth / 2, cardHeight - 15);
+  ctx.restore();
+}
+
+/**
+ * Main function: Renders the complete 744 x 1040 px (63 x 88 mm @ 300 DPI) card
  */
 export function renderCardToCanvas(
   ctx: CanvasRenderingContext2D,
@@ -217,8 +355,8 @@ export function renderCardToCanvas(
   videoElement: HTMLVideoElement | HTMLCanvasElement | null = null,
   options?: { hideLiveHud?: boolean }
 ) {
-  const width = 750;
-  const height = 1050;
+  const width = CARD_WIDTH_PX;
+  const height = CARD_HEIGHT_PX;
 
   ctx.clearRect(0, 0, width, height);
   ctx.save();
@@ -226,7 +364,7 @@ export function renderCardToCanvas(
   // -------------------------------------------------------------
   // LAYER 1: BASE FRAME & CARD BACKGROUND
   // -------------------------------------------------------------
-  const cardBorderRadius = 28;
+  const cardBorderRadius = mmToPx(3); // real card corner radius
 
   // Clip whole card to standard rounded corners
   drawRoundedRect(ctx, 0, 0, width, height, cardBorderRadius);
@@ -344,8 +482,8 @@ export function renderCardToCanvas(
   const art = template.artWindow;
   ctx.save();
 
-  // Create clipping path for the art window
-  drawRoundedRect(ctx, art.x, art.y, art.width, art.height, art.borderRadius || 12);
+  // Create clipping path for the art window (borderRadius 0 = square full-art window)
+  drawRoundedRect(ctx, art.x, art.y, art.width, art.height, art.borderRadius ?? 12);
   ctx.clip();
 
   if (cardState.isLiveViewActive && videoElement) {
@@ -506,7 +644,8 @@ export function renderCardToCanvas(
     ctx.fillText('Click "Start Live View" or drop photo into ./incoming_photos', art.x + art.width / 2, art.y + art.height / 2 + 20);
   }
 
-  // Soft inner shadow & highlight within art window
+  // Soft inner shadow & highlight within art window (not on full-art frames, where the photo is the card)
+  if (!template.hideDefaultFrame) {
   const innerShadow = ctx.createRadialGradient(
     art.x + art.width / 2,
     art.y + art.height / 2,
@@ -519,6 +658,7 @@ export function renderCardToCanvas(
   innerShadow.addColorStop(1, 'rgba(0,0,0,0.3)');
   ctx.fillStyle = innerShadow;
   ctx.fillRect(art.x, art.y, art.width, art.height);
+  }
 
   ctx.restore(); // End of art window clip
 
@@ -527,7 +667,7 @@ export function renderCardToCanvas(
   // LAYER 3: ART WINDOW BORDER & INNER BEVEL
   // -------------------------------------------------------------
   // If template has custom overlay image (e.g. transparent PNG / SVG frame), draw it on top of photo
-  const overlayUrl = template.overlayImageUrl || (template.id === 'supporter' ? '/templates/supporter_frame.png?v=6' : undefined);
+  const overlayUrl = getTemplateOverlayUrl(template);
   if (overlayUrl) {
     const overlayImg = getCachedTemplateImage(overlayUrl);
     if (overlayImg && overlayImg.complete && overlayImg.naturalWidth > 0) {
@@ -572,27 +712,27 @@ export function renderCardToCanvas(
   // -------------------------------------------------------------
   // LAYER 4-7: HEADER, STATS, ATTACKS, AND FOOTER (OVERLAYS)
   // -------------------------------------------------------------
-  if (!template.hideTextOverlay) {
+  if (!template.hideTextOverlay && template.id === 'supporter') {
+    drawSupporterText(ctx, cardState, template, width, height);
+  } else if (!template.hideTextOverlay) {
     const hb = template.headerBox;
     const guestName = cardState.guestName.trim() || 'Wedding Celebration';
 
   // Sub-badge / Stage Tag
   ctx.save();
   const stage = cardState.stage || template.defaultStage;
-  if (template.id !== 'supporter') {
-    ctx.font = 'bold 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = template.id === 'trainer' ? '#93c5fd' : '#78350f';
-    if (template.id === 'gx_rare') ctx.fillStyle = '#f472b6';
-    ctx.textAlign = 'left';
-    ctx.fillText(stage.toUpperCase(), hb.x, hb.y);
-  }
+  ctx.font = 'bold 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = template.id === 'trainer' ? '#93c5fd' : '#78350f';
+  if (template.id === 'gx_rare') ctx.fillStyle = '#f472b6';
+  ctx.textAlign = 'left';
+  ctx.fillText(stage.toUpperCase(), hb.x, hb.y);
 
   // Dynamic Guest Name Auto-Fitting
   const maxNameWidth = hb.width - 190; // room for HP and Energy icon on right
   const fittedFontSize = calculateFitFontSize(
     guestName,
     maxNameWidth,
-    template.id === 'supporter' ? 32 : 38,
+    38,
     18,
     (size) => {
       ctx.font = `900 ${size}px "Gill Sans", "Futura", "Trebuchet MS", "Arial Black", sans-serif`;
@@ -604,13 +744,7 @@ export function renderCardToCanvas(
   ctx.textAlign = 'left';
 
   // Name drop shadow
-  if (template.id === 'supporter') {
-    // Subtle bevel and crisp dark slate text in the top silver band
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-    ctx.fillText(guestName, hb.x + 1, hb.y + 38);
-    ctx.fillStyle = '#0f172a';
-    ctx.fillText(guestName, hb.x, hb.y + 37);
-  } else {
+  {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
     ctx.fillText(guestName, hb.x + 2, hb.y + 40);
 
@@ -631,15 +765,7 @@ export function renderCardToCanvas(
   ctx.textAlign = 'right';
 
   // HP Label & Value / Subtitle
-  if (template.id === 'supporter') {
-    if (hpText) {
-      ctx.font = 'italic 700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
-      ctx.fillText(hpText, hb.x + hb.width - 12, hb.y + 38);
-      ctx.fillStyle = '#334155';
-      ctx.fillText(hpText, hb.x + hb.width - 12, hb.y + 37);
-    }
-  } else if (template.id === 'gx_rare') {
+  if (template.id === 'gx_rare') {
     ctx.fillStyle = '#ef4444';
     ctx.font = 'bold 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.fillText('HP', hb.x + hb.width - 44, hb.y + 18);
@@ -662,7 +788,7 @@ export function renderCardToCanvas(
   }
 
   // Energy Symbol next to HP
-  if (template.id !== 'trainer' && template.id !== 'supporter') {
+  if (template.id !== 'trainer') {
     drawEnergyIcon(ctx, template.energyType, hb.x + hb.width - 18, hb.y + 26, 18);
   }
 
@@ -698,43 +824,6 @@ export function renderCardToCanvas(
     ctx.strokeStyle = 'rgba(192, 132, 252, 0.5)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
-  } else if (template.id === 'supporter') {
-    // Supporter Detail Text: Placed in the lower-left window area matching My_card__1__6169eca0.png
-    const effectWords = cardState.customAttackDescription !== undefined && cardState.customAttackDescription !== ''
-      ? cardState.customAttackDescription
-      : (primaryAttack?.description || 'Raise your champagne glass. Flip a coin. If heads, this attack does 40 more damage for each guest cheering at the table.');
-    
-    ctx.save();
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-
-    const fontSize = 21;
-    ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Gill Sans", sans-serif`;
-
-    // Maximum text width is 430px so it sits neatly in the lower-left without touching the orange Supporter rule box
-    const textWidth = 430;
-    const startX = 58;
-    const startY = 728;
-    const lineHeight = fontSize + 6;
-    const lines = wrapText(ctx, effectWords, textWidth);
-
-    lines.forEach((line, idx) => {
-      const lineY = startY + idx * lineHeight;
-
-      // Soft crisp white halo backing for 100% legibility over any photo
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
-      ctx.lineWidth = 3.5;
-      ctx.lineJoin = 'round';
-      ctx.miterLimit = 2;
-      ctx.strokeText(line, startX, lineY);
-
-      // Deep, authentic dark slate / black text matching My_card__1__6169eca0.png
-      ctx.fillStyle = '#0f172a';
-      ctx.fillText(line, startX, lineY);
-    });
-
-    ctx.restore();
-    return;
   }
 
   // Draw Primary Attack
@@ -858,35 +947,7 @@ export function renderCardToCanvas(
   const fb = template.footerBox;
   ctx.save();
 
-  if (template.id === 'supporter') {
-    // Supporter footer matching image_270ccbf7.png
-    ctx.textAlign = 'left';
-    ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = '#ffffff';
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-    ctx.shadowBlur = 4;
-    ctx.fillText('Illus. PokéBooth Wedding Edition', 52, 946);
-
-    // Set badge & card sequence
-    const seq = cardState.sequenceNumber || '240/198';
-    ctx.font = 'bold 12px monospace';
-    ctx.fillText(`G  [WED]  ${seq}`, 52, 966);
-    
-    // Two stars for Ultra Rare illustration
-    ctx.font = 'bold 13px sans-serif';
-    ctx.fillStyle = '#f59e0b';
-    ctx.fillText('★★', 178, 966);
-
-    // Copyright centered at bottom rim
-    const coupleText = cardState.coupleNames || 'Sarah & David Wedding';
-    const dateText = cardState.weddingDate || '11.05.2026';
-    ctx.textAlign = 'center';
-    ctx.font = '10px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = '#334155';
-    ctx.shadowColor = 'transparent';
-    ctx.fillText(`©2026 Pokémon / ${coupleText} • ${dateText} / Forever & Always`, width / 2, 1034);
-    ctx.restore();
-  } else {
+  {
     ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
     ctx.fillStyle = template.id === 'gx_rare' ? '#94a3b8' : '#475569';
 
@@ -976,7 +1037,7 @@ export function renderCardToCanvas(
 
 /**
  * Renders complete 1200 x 1800 px (4x6 inch @ 300 DPI) print-ready sheet
- * with the 750x1050 px card centered, registration marks, and trim lines.
+ * with the 744x1040 px (63 x 88 mm) card centered, registration marks, and trim lines.
  */
 export function renderSingle4x6PrintSheet(
   ctx: CanvasRenderingContext2D,
@@ -992,7 +1053,7 @@ export function renderSingle4x6PrintSheet(
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
 
-  // 2. Center the 750 x 1050 card
+  // 2. Center the 744 x 1040 card
   ctx.drawImage(cardCanvas, layout.cardX, layout.cardY, layout.cardWidth, layout.cardHeight);
 
   // 3. Hairline Guillotine Cut Marks

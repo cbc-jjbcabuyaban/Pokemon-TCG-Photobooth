@@ -1,13 +1,13 @@
 {
   "$schema": "./templates.schema.json",
   "meta": {
-    "version": "2.0.0",
-    "canvasWidth": 750,
-    "canvasHeight": 1050,
+    "version": "3.0.0",
+    "canvasWidth": 744,
+    "canvasHeight": 1040,
     "targetDpi": 300,
-    "cardDimensionsInch": {
-      "width": 2.5,
-      "height": 3.5
+    "cardDimensionsMm": {
+      "width": 63,
+      "height": 88
     },
     "cornerPunchRadiusMm": 3.0
   },
@@ -15,42 +15,42 @@
     {
       "id": "supporter",
       "name": "Wedding Supporter",
-      "subtitle": "Full Art Supporter card with wedding vows & celebration effects",
+      "subtitle": "Full-art Trainer Supporter card on the real 63 x 88 mm frame",
       "themeColor": "#f97316",
       "borderColor": "#cbd5e1",
       "energyType": "celebrate",
       "defaultStage": "SUPPORTER",
-      "defaultHp": "Bride & Groom",
+      "defaultHp": "",
       "headerBox": {
-        "x": 48,
-        "y": 88,
-        "width": 654,
-        "height": 50
+        "x": 33,
+        "y": 71,
+        "width": 677,
+        "height": 69
       },
       "stageBox": {
-        "x": 68,
-        "y": 48,
-        "width": 200,
-        "height": 24
+        "x": 0,
+        "y": 0,
+        "width": 744,
+        "height": 71
       },
       "artWindow": {
-        "x": 28,
+        "x": 33,
         "y": 140,
-        "width": 694,
-        "height": 878,
-        "borderRadius": 6
+        "width": 677,
+        "height": 869,
+        "borderRadius": 0
       },
       "attacksBox": {
-        "x": 65,
-        "y": 680,
-        "width": 615,
-        "height": 180
+        "x": 54,
+        "y": 742,
+        "width": 636,
+        "height": 158
       },
       "footerBox": {
-        "x": 50,
-        "y": 985,
-        "width": 650,
-        "height": 35
+        "x": 41,
+        "y": 930,
+        "width": 199,
+        "height": 73
       },
       "presetAttacks": [
         {
@@ -82,11 +82,71 @@
           "energyCost": ["celebrate"],
           "damage": "GOLDEN NIGHT",
           "description": "Light up golden sparklers and raise a midnight cheer for the couple as their lifelong adventure begins."
+        },
+        {
+          "name": "Something Old, Something New",
+          "energyCost": ["fairy"],
+          "damage": "TIMELESS",
+          "description": "Search your deck for something old, something new, something borrowed and something blue. Put all 4 into your hand."
+        },
+        {
+          "name": "Vow Exchange",
+          "energyCost": ["love"],
+          "damage": "FOREVER",
+          "description": "Each player says \"I do.\" Then, both players draw cards until they each have 7 cards in hand, now and forever."
+        },
+        {
+          "name": "Ring Bearer's Errand",
+          "energyCost": ["colorless"],
+          "damage": "PRECIOUS",
+          "description": "Search your deck for 2 Ring cards and give them to the couple. If the ring bearer gets distracted, flip a coin and try again."
+        },
+        {
+          "name": "Champagne Toast",
+          "energyCost": ["celebrate"],
+          "damage": "CHEERS",
+          "description": "Raise a glass to the newlyweds. Each guest at the table draws 2 cards. If someone gives a speech, draw 1 more card."
+        },
+        {
+          "name": "Guest Book Wishes",
+          "energyCost": ["fairy"],
+          "damage": "BEST WISHES",
+          "description": "Write a wish for the couple and shuffle it into their deck. Whenever they draw it on an anniversary, heal all their worries."
+        },
+        {
+          "name": "Father-Daughter Dance",
+          "energyCost": ["love"],
+          "damage": "TEARS OF JOY",
+          "description": "Choose 1 song from the playlist. During this turn, every guest in the room may cry without penalty."
+        },
+        {
+          "name": "Grand Entrance",
+          "energyCost": ["celebrate"],
+          "damage": "SHOWSTOPPER",
+          "description": "Play this card as the couple enters the reception. Every guest stands, cheers, and draws 1 card."
+        },
+        {
+          "name": "Photo Booth Pose",
+          "energyCost": ["colorless"],
+          "damage": "SNAPSHOT",
+          "description": "Grab a prop and strike your best pose. Put this card into your album. It can't be discarded for the rest of the game."
+        },
+        {
+          "name": "Honeymoon Getaway",
+          "energyCost": ["love"],
+          "damage": "BON VOYAGE",
+          "description": "Shuffle your hand into your deck. The couple draws 7 cards and leaves for the beach. They don't have to come back until next turn."
+        },
+        {
+          "name": "Last Dance",
+          "energyCost": ["love"],
+          "damage": "ENCORE",
+          "description": "Play this card only at the end of the night. Discard all your worries, and keep every memory from today in your hand."
         }
       ],
       "flavorText": "You may play only 1 Supporter card during your turn.",
       "foilEffect": "none",
-      "overlayImageUrl": "/templates/supporter_frame.png?v=6",
+      "overlayImageUrl": "/templates/trainer_supporter_frame.png?v=7",
       "hideDefaultFrame": true
     }
   ]

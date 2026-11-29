@@ -8,7 +8,9 @@ import { CardTemplateConfig, TemplateId } from '../types/card';
 import {
   validateTemplateConfig,
   createDefaultCustomTemplate,
-  exportTemplateAsJson
+  exportTemplateAsJson,
+  CARD_WIDTH_PX,
+  CARD_HEIGHT_PX
 } from '../utils/cardLogic';
 import {
   X,
@@ -169,8 +171,8 @@ export const TemplateUploadModal: React.FC<TemplateUploadModalProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const w = 750;
-    const h = 1050;
+    const w = CARD_WIDTH_PX;
+    const h = CARD_HEIGHT_PX;
     ctx.clearRect(0, 0, w, h);
 
     // Card background
@@ -282,7 +284,7 @@ export const TemplateUploadModal: React.FC<TemplateUploadModalProps> = ({
               <h2 className="text-sm font-bold tracking-tight text-white flex items-center gap-2">
                 Card Template Studio
                 <span className="text-[11px] font-mono text-zinc-400 font-normal">
-                  300 DPI · 750 × 1050 px
+                  300 DPI · 744 × 1040 px (63 × 88 mm)
                 </span>
               </h2>
               <p className="text-xs text-zinc-400">
@@ -420,7 +422,7 @@ export const TemplateUploadModal: React.FC<TemplateUploadModalProps> = ({
                       PNG (with cutout hole), SVG, or WebP
                     </span>
                     <span className="text-[11px] font-mono text-zinc-500 bg-[#1e212b] px-3 py-1 rounded-md border border-[#2b2f3d]">
-                      Dimensions: 750 × 1050 px (300 DPI)
+                      Dimensions: 744 × 1040 px (63 × 88 mm, 300 DPI)
                     </span>
                   </div>
 
@@ -581,13 +583,13 @@ export const TemplateUploadModal: React.FC<TemplateUploadModalProps> = ({
               {/* Miniature Interactive Canvas View */}
               <div className="md:col-span-5 flex flex-col items-center">
                 <span className="text-xs font-mono text-zinc-400 self-start mb-2">
-                  Live Cutout Visualizer (750 × 1050 px)
+                  Live Cutout Visualizer (744 × 1040 px)
                 </span>
                 <div className="p-3 bg-[#0a0b0e] border border-[#232630] rounded-xl shadow-lg">
                   <canvas
                     ref={previewCanvasRef}
-                    width={750}
-                    height={1050}
+                    width={CARD_WIDTH_PX}
+                    height={CARD_HEIGHT_PX}
                     className="w-[240px] h-[336px] rounded-lg border border-[#2a2d3a] bg-black block"
                   />
                 </div>
@@ -654,7 +656,7 @@ export const TemplateUploadModal: React.FC<TemplateUploadModalProps> = ({
                       <input
                         type="range"
                         min={150}
-                        max={750}
+                        max={CARD_WIDTH_PX}
                         value={templateDraft.artWindow.width}
                         onChange={(e) => {
                           const width = parseInt(e.target.value, 10);

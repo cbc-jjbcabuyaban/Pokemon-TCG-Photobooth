@@ -71,7 +71,7 @@ export const RecentGallery: React.FC<RecentGalleryProps> = ({
             >
               <div
                 onClick={() => onSelectCard?.(card)}
-                className={`w-full aspect-[750/1050] bg-zinc-950 rounded-lg overflow-hidden relative mb-2 ${
+                className={`w-full aspect-[744/1040] bg-zinc-950 rounded-lg overflow-hidden relative mb-2 ${
                   onSelectCard ? 'cursor-pointer' : ''
                 }`}
                 title={onSelectCard ? 'Load into editor & 2nd screen' : card.guestName}

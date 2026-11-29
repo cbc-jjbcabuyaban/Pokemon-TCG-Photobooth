@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import templateConfigData from '../config/templates.json';
 import { CardState, CardTemplateConfig, RenderedCardRecord } from '../types/card';
 import { renderCardToCanvas } from '../utils/canvasRenderer';
+import { CARD_WIDTH_PX, CARD_HEIGHT_PX } from '../utils/cardLogic';
 import { subscribeDisplaySync, broadcastDisplayMessage } from '../utils/displaySync';
 import { PokemonEnvironmentBackground } from './PokemonEnvironment';
 import { PokemonArenaBackground } from './PokemonArenaBackground';
@@ -121,12 +122,12 @@ export const GuestDisplayScreen: React.FC = () => {
     guestName: 'Wedding Celebration',
     templateId: 'supporter',
     stage: 'SUPPORTER',
-    hp: 'Bride & Groom',
+    hp: '',
     selectedAttackIndex: 0,
     customAttackDamage: '',
     customAttackDescription: 'Raise your champagne glass. Flip a coin. If heads, this attack does 40 more damage for each guest cheering at the table.',
     flavorText: 'You may play only 1 Supporter card during your turn.',
-    sequenceNumber: '240/198',
+    sequenceNumber: '001/150',
     weddingDate: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_wedding_date')) || '11.05.2026',
     coupleNames: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_couple_names')) || 'Sarah & David Wedding',
     photoUrl: null,
@@ -203,7 +204,7 @@ export const GuestDisplayScreen: React.FC = () => {
       const availW = Math.max(240, rect.width - padX);
       const availH = Math.max(300, rect.height - padY);
 
-      const targetRatio = 750 / 1050; // authentic 5:7 TCG card aspect ratio
+      const targetRatio = CARD_WIDTH_PX / CARD_HEIGHT_PX; // real 63 x 88 mm card aspect ratio
       let w = availW;
       let h = w / targetRatio;
 
@@ -796,8 +797,8 @@ export const GuestDisplayScreen: React.FC = () => {
           <div className="relative w-full h-full rounded-[28px] shadow-[0_25px_80px_rgba(0,0,0,0.95),0_0_60px_rgba(255,203,5,0.12)] border border-white/20 bg-black flex items-center justify-center overflow-hidden">
             <canvas
               ref={canvasRef}
-              width={750}
-              height={1050}
+              width={CARD_WIDTH_PX}
+              height={CARD_HEIGHT_PX}
               style={{
                 width: '100%',
                 height: '100%',

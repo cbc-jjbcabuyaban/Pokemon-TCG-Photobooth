@@ -6,6 +6,15 @@
 import { BoundingBox, PhotoTransform, CardTemplateConfig, AttackConfig } from '../types/card';
 
 /**
+ * Real Pokémon card size: 63 × 88 mm at 300 DPI.
+ * 744 × 1040 px matches flatbed scans of real cards and fits standard sleeves.
+ */
+export const CARD_DPI = 300;
+export const CARD_SIZE_MM = { width: 63, height: 88 } as const;
+export const CARD_WIDTH_PX = 744;
+export const CARD_HEIGHT_PX = 1040;
+
+/**
  * Calculates a fitted font size so text never overflows the designated width.
  * Fallback heuristic when Canvas measureText is not in scope (e.g. headless/unit test)
  * or can be passed a measurement callback.
@@ -71,10 +80,10 @@ export interface PrintSheetCutMark {
 export interface Single4x6PrintLayout {
   sheetWidth: number; // 1200 px @ 300 DPI (4 inches)
   sheetHeight: number; // 1800 px @ 300 DPI (6 inches)
-  cardWidth: number; // 750 px
-  cardHeight: number; // 1050 px
-  cardX: number; // 225 px
-  cardY: number; // 375 px
+  cardWidth: number; // 744 px (63 mm)
+  cardHeight: number; // 1040 px (88 mm)
+  cardX: number; // 228 px
+  cardY: number; // 380 px
   cutMarks: PrintSheetCutMark[];
   cornerPunchGuides: {
     cx: number;
@@ -86,17 +95,17 @@ export interface Single4x6PrintLayout {
 }
 
 /**
- * Computes exact 300 DPI coordinates for centering a 2.5x3.5" card onto 4x6" paper
+ * Computes exact 300 DPI coordinates for centering a 63 x 88 mm card onto 4x6" paper
  * along with guillotine trim cut marks and 3mm punch guides.
  */
 export function calculate4x6PrintDimensions(): Single4x6PrintLayout {
   const sheetWidth = 1200; // 4" @ 300 DPI
   const sheetHeight = 1800; // 6" @ 300 DPI
-  const cardWidth = 750; // 2.5" @ 300 DPI
-  const cardHeight = 1050; // 3.5" @ 300 DPI
+  const cardWidth = CARD_WIDTH_PX;
+  const cardHeight = CARD_HEIGHT_PX;
 
-  const cardX = Math.round((sheetWidth - cardWidth) / 2); // 225
-  const cardY = Math.round((sheetHeight - cardHeight) / 2); // 375
+  const cardX = Math.round((sheetWidth - cardWidth) / 2); // 228
+  const cardY = Math.round((sheetHeight - cardHeight) / 2); // 380
 
   // 3mm radius in pixels at 300 DPI: (3 / 25.4) * 300 ~= 35.4 px
   const punchRadiusPx = Math.round((3.0 / 25.4) * 300);
@@ -164,13 +173,13 @@ export interface GangSheetLayout {
  * 2-up on 4x6 landscape (1800x1200) or 4-up on Letter/A4.
  */
 export function calculateGangSheetLayout(mode: 'gang_2up' | 'gang_4up'): GangSheetLayout {
-  const cardW = 750;
-  const cardH = 1050;
+  const cardW = CARD_WIDTH_PX;
+  const cardH = CARD_HEIGHT_PX;
 
   if (mode === 'gang_2up') {
     // 4x6 Landscape paper: 1800 x 1200 px at 300 DPI
-    // Two cards side by side: 2 * 750 = 1500 px. Leftover width = 300 px (100 px margins/spacing)
-    // Card height = 1050 px. Leftover height = 1200 - 1050 = 150 px (75 px top/bottom margins)
+    // Two 744 px cards side by side with a 100 px gap, centered (106 px side margins).
+    // Card height 1040 px leaves 160 px (80 px top/bottom margins).
     const sheetWidth = 1800;
     const sheetHeight = 1200;
     const gap = 100;
@@ -191,10 +200,10 @@ export function calculateGangSheetLayout(mode: 'gang_2up' | 'gang_4up'): GangShe
   // 4-up on 8.5x11" or A4 (approx 2400 x 3300 px @ 300 DPI)
   const sheetWidth = 2400;
   const sheetHeight = 3300;
-  const marginX = 350;
-  const marginY = 450;
   const gapX = 200;
   const gapY = 300;
+  const marginX = Math.round((sheetWidth - (cardW * 2 + gapX)) / 2);
+  const marginY = Math.round((sheetHeight - (cardH * 2 + gapY)) / 2);
 
   return {
     name: '4 Cards on 8.5x11" Sheet (Batch Cutting)',
@@ -288,7 +297,7 @@ export function calculateVideoDrawTransform(
 
 /**
  * Validates a user-uploaded or imported template object.
- * Enforces safe boundaries within the 750 x 1050 px canvas.
+ * Enforces safe boundaries within the 744 x 1040 px canvas.
  */
 export function validateTemplateConfig(raw: any): {
   valid: boolean;
@@ -311,10 +320,10 @@ export function validateTemplateConfig(raw: any): {
   }
 
   const art = raw.artWindow || {};
-  const artX = typeof art.x === 'number' ? Math.max(0, Math.min(740, art.x)) : 65;
-  const artY = typeof art.y === 'number' ? Math.max(0, Math.min(1040, art.y)) : 115;
-  const artWidth = typeof art.width === 'number' ? Math.max(50, Math.min(750, art.width)) : 620;
-  const artHeight = typeof art.height === 'number' ? Math.max(50, Math.min(1050, art.height)) : 435;
+  const artX = typeof art.x === 'number' ? Math.max(0, Math.min(CARD_WIDTH_PX - 10, art.x)) : 65;
+  const artY = typeof art.y === 'number' ? Math.max(0, Math.min(CARD_HEIGHT_PX - 10, art.y)) : 115;
+  const artWidth = typeof art.width === 'number' ? Math.max(50, Math.min(CARD_WIDTH_PX, art.width)) : 620;
+  const artHeight = typeof art.height === 'number' ? Math.max(50, Math.min(CARD_HEIGHT_PX, art.height)) : 435;
   const artRadius = typeof art.borderRadius === 'number' ? Math.max(0, Math.min(50, art.borderRadius)) : 12;
 
   // Validate headerBox
@@ -469,7 +478,7 @@ export function exportTemplateAsJson(template: CardTemplateConfig): string {
     $schema: 'https://pokebooth.local/schema/card-template-v1.json',
     meta: {
       exportedAt: new Date().toISOString(),
-      canvasDimensions: { width: 750, height: 1050, dpi: 300 }
+      canvasDimensions: { width: CARD_WIDTH_PX, height: CARD_HEIGHT_PX, dpi: CARD_DPI }
     },
     ...template
   };
