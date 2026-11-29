@@ -11,7 +11,8 @@ import React, { memo, useEffect, useRef } from 'react';
  * Drawn at low resolution on a canvas and scaled up with crisp pixels.
  * Static: sky bands with dithered steps, bright horizon, sea, ground.
  * Animated: clouds drifting at two depths, the grass fringe swaying in
- * a travelling wind wave, and the flying pair crossing the upper sky.
+ * a travelling wind wave, the flying pair crossing the upper sky, and
+ * sprites taking turns popping up out of the grass.
  *
  * Band positions are fractions of the screen height, matched to the
  * reference art (horizon at ~71%, sea to ~77%, ground from ~80%).
@@ -133,6 +134,31 @@ const FLYER_RED_SRC = '/backgrounds/sky_flyer_red.png'; // 143 x 74
 const FLYER_RED_SCALE = 143 / 175; // red's width relative to blue, as in the reference
 const FLYER_RED_OFFSET = { x: 122 / 175, y: -64 / 175 }; // red's position from blue, in blue widths
 
+/* -------------------------------------------------------------
+ * GRASS PEEKERS: the four supplied sprites take turns popping up out of
+ * the grass on either side of the card, wait a moment with a small hop,
+ * then duck back down. A copy of the grass band is drawn in front of
+ * them, so their feet stay hidden in the grass.
+ * ------------------------------------------------------------- */
+const PEEKERS = [
+  { src: '/backgrounds/grass_pikachu.png', aspect: 348 / 399 },
+  { src: '/backgrounds/grass_treecko.png', aspect: 331 / 364 },
+  { src: '/backgrounds/grass_torchic.png', aspect: 203 / 302 },
+  { src: '/backgrounds/grass_mudkip.png', aspect: 309 / 330 }
+];
+const PEEK_RISE = 0.55; // s
+const PEEK_HOLD = 3.1; // s
+const PEEK_SINK = 0.5; // s
+
+interface Peek {
+  index: number; // which sprite is up (or next)
+  showing: boolean;
+  start: number;
+  next: number;
+  x: number; // css px
+  side: number; // alternates 0 = left of the card, 1 = right
+}
+
 interface Flight {
   active: boolean;
   start: number;
@@ -206,6 +232,9 @@ export const SkyMeadowBackground: React.FC = memo(() => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const blueRef = useRef<HTMLImageElement | null>(null);
   const redRef = useRef<HTMLImageElement | null>(null);
+  const grassRef = useRef<HTMLCanvasElement | null>(null);
+  const peekBoxRef = useRef<HTMLDivElement | null>(null);
+  const peekRefs = useRef<Array<HTMLImageElement | null>>([]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -264,6 +293,50 @@ export const SkyMeadowBackground: React.FC = memo(() => {
       red.style.visibility = 'visible';
     };
 
+    const grassCanvas = grassRef.current;
+    const gctx = grassCanvas?.getContext('2d') ?? null;
+    let peekH = 120; // css px
+    let peekBottom = 0; // css px: sprites stand on the bottom edge of the grass band
+    const peek: Peek = { index: 0, showing: false, start: 0, next: lastTime / 1000 + 1.5, x: 0, side: 0 };
+
+    const easeOutBack = (x: number) => 1 + 2.2 * Math.pow(x - 1, 3) + 1.2 * Math.pow(x - 1, 2);
+
+    /** One sprite at a time rises out of the grass, hops once, then ducks back down. */
+    const peekFromGrass = (t: number) => {
+      const imgs = peekRefs.current;
+      if (!peek.showing) {
+        if (t < peek.next) return;
+        peek.showing = true;
+        peek.start = t;
+        peek.side = 1 - peek.side;
+        const el = imgs[peek.index];
+        const spriteW = peekH * PEEKERS[peek.index].aspect;
+        // left or right of the card, clear of the screen edge
+        const [from, to] = peek.side === 0 ? [0.05, 0.27] : [0.7, 0.93];
+        peek.x = cssW * (from + Math.random() * (to - from)) - (peek.side === 1 ? spriteW : 0);
+        if (el) el.style.visibility = 'visible';
+      }
+      const el = imgs[peek.index];
+      const age = t - peek.start;
+      const total = PEEK_RISE + PEEK_HOLD + PEEK_SINK;
+      if (age >= total) {
+        if (el) el.style.visibility = 'hidden';
+        peek.showing = false;
+        peek.index = (peek.index + 1) % PEEKERS.length;
+        peek.next = t + 1.2 + Math.random() * 1.3;
+        return;
+      }
+      let up: number; // 0 = hidden below the grass, 1 = fully up
+      if (age < PEEK_RISE) up = easeOutBack(age / PEEK_RISE);
+      else if (age < PEEK_RISE + PEEK_HOLD) up = 1;
+      else up = 1 - Math.pow((age - PEEK_RISE - PEEK_HOLD) / PEEK_SINK, 2);
+      // one small hop in the middle of the wait
+      const hopT = (age - PEEK_RISE - 1.1) / 0.45;
+      const hop = hopT > 0 && hopT < 1 ? Math.sin(hopT * Math.PI) * peekH * 0.08 : 0;
+      const y = peekBottom - peekH + (1 - up) * (peekH + 8) - hop;
+      if (el) el.style.transform = `translate3d(${peek.x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+    };
+
     const build = () => {
       const rect = canvas.getBoundingClientRect();
       cssW = rect.width;
@@ -278,6 +351,18 @@ export const SkyMeadowBackground: React.FC = memo(() => {
       canvas.width = w;
       canvas.height = h;
       ctx.imageSmoothingEnabled = false;
+      if (grassCanvas && gctx) {
+        grassCanvas.width = w;
+        grassCanvas.height = h;
+        gctx.imageSmoothingEnabled = false;
+      }
+      // Peekers stand in the grass band; the box clips them at its bottom edge
+      peekBottom = (Math.round(GRASS_END * h) / h) * cssH;
+      peekH = Math.round(Math.min(170, Math.max(90, cssH * 0.14)));
+      if (peekBoxRef.current) peekBoxRef.current.style.height = `${peekBottom.toFixed(1)}px`;
+      peekRefs.current.forEach((el) => {
+        if (el) el.style.height = `${peekH}px`;
+      });
 
       const rand = mulberry32(20261129);
       staticLayer = document.createElement('canvas');
@@ -330,22 +415,30 @@ export const SkyMeadowBackground: React.FC = memo(() => {
       }
 
 
-      // Grass fringe: blades poke up over the sea edge and sway in a wind wave
+      // Grass fringe, drawn on the front layer so peekers hide behind it:
+      // the grass band, then blades poking up over the sea edge, swaying in a wind wave
       const seaEnd = Math.round(SEA_END * h);
+      const g = gctx ?? ctx;
+      if (gctx) {
+        const bandH = Math.round(GRASS_END * h) + 3 - seaEnd;
+        gctx.clearRect(0, 0, w, h);
+        gctx.drawImage(staticLayer, 0, seaEnd, w, bandH, 0, seaEnd, w, bandH);
+      }
       for (let x = 0; x < w; x++) {
         const wave = reduceMotion ? 0 : Math.sin(t * 1.6 - x * 0.09) + 0.5 * Math.sin(t * 2.9 - x * 0.23);
         const height = bladeHeights[x] + (wave > 1.1 ? 1 : 0);
         const lean = wave > 0.6 ? 1 : wave < -0.9 ? -1 : 0;
         const tipY = seaEnd - height;
-        ctx.fillStyle = GRASS_LIGHT;
-        ctx.fillRect(x, tipY + 1, 1, height - 1);
-        ctx.fillStyle = GRASS_TIP;
-        ctx.fillRect(x + lean, tipY, 1, 1);
+        g.fillStyle = GRASS_LIGHT;
+        g.fillRect(x, tipY + 1, 1, height - 1);
+        g.fillStyle = GRASS_TIP;
+        g.fillRect(x + lean, tipY, 1, 1);
       }
     };
 
     const loop = (now: number) => {
       flyFlyers(now / 1000);
+      peekFromGrass(now / 1000);
       // Pixel art only needs ~20 fps; keeps the guest screen light on the GPU
       if (now - lastDraw >= 50) {
         draw(now);
@@ -393,6 +486,28 @@ export const SkyMeadowBackground: React.FC = memo(() => {
           style={{ visibility: 'hidden', willChange: 'transform', transformOrigin: '50% 50%' }}
         />
       ))}
+      <div ref={peekBoxRef} className="absolute left-0 top-0 w-full overflow-hidden">
+        {PEEKERS.map((p, i) => (
+          <img
+            key={p.src}
+            ref={(el) => {
+              peekRefs.current[i] = el;
+            }}
+            src={p.src}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            className="absolute left-0 top-0 w-auto max-w-none"
+            style={{ visibility: 'hidden', willChange: 'transform' }}
+          />
+        ))}
+      </div>
+      <canvas
+        ref={grassRef}
+        aria-hidden="true"
+        className="absolute inset-0 w-full h-full block"
+        style={{ imageRendering: 'pixelated' }}
+      />
     </div>
   );
 });
