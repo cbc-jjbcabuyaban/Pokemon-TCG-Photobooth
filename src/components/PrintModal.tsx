@@ -10,7 +10,8 @@ import {
   renderSingle4x6PrintSheet,
   renderGangSheetToCanvas,
   getCachedTemplateImage,
-  getTemplateOverlayUrl
+  getTemplateOverlayUrl,
+  CARD_PLACEHOLDER_URL
 } from '../utils/canvasRenderer';
 import { CARD_WIDTH_PX, CARD_HEIGHT_PX } from '../utils/cardLogic';
 import { Printer, Download, X, FileImage } from 'lucide-react';
@@ -53,6 +54,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({
     if (template.backgroundImageUrl) {
       getCachedTemplateImage(template.backgroundImageUrl, onLoaded);
     }
+    getCachedTemplateImage(CARD_PLACEHOLDER_URL, onLoaded);
     return () => {
       active = false;
     };

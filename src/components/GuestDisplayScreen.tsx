@@ -435,8 +435,16 @@ export const GuestDisplayScreen: React.FC = () => {
 
       if (msg.type === 'SYNC_STATE' && msg.payload) {
         if (msg.payload.cardState) {
-          setCardState(msg.payload.cardState);
-          cardStateRef.current = msg.payload.cardState;
+          // Countdown and flash are driven only by START_COUNTDOWN / CANCEL_COUNTDOWN / FLASH,
+          // so a state snapshot replayed to a freshly opened screen can't leave a stale
+          // countdown stuck on top of the card.
+          const next = {
+            ...msg.payload.cardState,
+            countdownSeconds: cardStateRef.current.countdownSeconds,
+            isFlashing: cardStateRef.current.isFlashing
+          };
+          setCardState(next);
+          cardStateRef.current = next;
           setCompletedCard(null);
         }
         if (msg.payload.template) {
@@ -582,9 +590,9 @@ export const GuestDisplayScreen: React.FC = () => {
       if (canvas) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          const videoEl = videoRef.current && videoRef.current.readyState >= 2
-            ? videoRef.current
-            : simCanvasRef.current;
+          // Live camera preview when a real camera is running; otherwise the card shows
+          // the photo (or the default card art) instead of the simulated demo feed
+          const videoEl = videoRef.current && videoRef.current.readyState >= 2 ? videoRef.current : null;
 
           renderCardToCanvas(
             ctx,

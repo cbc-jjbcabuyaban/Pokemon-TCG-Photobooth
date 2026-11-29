@@ -20,6 +20,12 @@ export const CARD_FONT_STACK = '"Gill Sans MT", "Gill Sans", "Gill Sans Nova", C
 
 const SUPPORTER_FRAME_URL = '/templates/trainer_supporter_frame.png?v=7';
 
+/** Default art shown in the photo window until a photo is taken. */
+export const CARD_PLACEHOLDER_URL = '/templates/card_placeholder.jpg?v=1';
+
+const isImageReady = (img: HTMLImageElement | null): img is HTMLImageElement =>
+  Boolean(img && img.complete && img.naturalWidth > 0);
+
 /** Frame image drawn over the photo for a template (built-in Supporter falls back to the Trainer frame). */
 export function getTemplateOverlayUrl(template: CardTemplateConfig): string | undefined {
   return template.overlayImageUrl || (template.id === 'supporter' ? SUPPORTER_FRAME_URL : undefined);
@@ -618,8 +624,15 @@ export function renderCardToCanvas(
       transform.drawHeight
     );
     ctx.restore();
+  } else if (isImageReady(getCachedTemplateImage(CARD_PLACEHOLDER_URL))) {
+    // No photo yet: show the default card art, cover-fitted to the photo window
+    const ph = getCachedTemplateImage(CARD_PLACEHOLDER_URL)!;
+    const scale = Math.max(art.width / ph.naturalWidth, art.height / ph.naturalHeight);
+    const dw = ph.naturalWidth * scale;
+    const dh = ph.naturalHeight * scale;
+    ctx.drawImage(ph, art.x + (art.width - dw) / 2, art.y + (art.height - dh) / 2, dw, dh);
   } else {
-    // Photo Placeholder when no image loaded yet
+    // Default art still loading: plain placeholder
     const phGrad = ctx.createLinearGradient(art.x, art.y, art.x + art.width, art.y + art.height);
     phGrad.addColorStop(0, '#1e293b');
     phGrad.addColorStop(1, '#0f172a');

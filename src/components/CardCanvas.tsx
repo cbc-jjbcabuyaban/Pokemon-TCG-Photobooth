@@ -5,7 +5,7 @@
 
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { CardState, CardTemplateConfig } from '../types/card';
-import { renderCardToCanvas, getCachedTemplateImage, getTemplateOverlayUrl } from '../utils/canvasRenderer';
+import { renderCardToCanvas, getCachedTemplateImage, getTemplateOverlayUrl, CARD_PLACEHOLDER_URL } from '../utils/canvasRenderer';
 import { CARD_WIDTH_PX, CARD_HEIGHT_PX, CARD_CORNER_RADIUS_CSS } from '../utils/cardLogic';
 
 interface CardCanvasProps {
@@ -46,6 +46,9 @@ export const CardCanvas: React.FC<CardCanvasProps> = ({
       const img = getCachedTemplateImage(template.backgroundImageUrl, onLoaded);
       if (img && img.complete) setTemplateAssetCounter((c) => c + 1);
     }
+    // Default card art shown until a photo is taken
+    const placeholder = getCachedTemplateImage(CARD_PLACEHOLDER_URL, onLoaded);
+    if (placeholder && placeholder.complete) setTemplateAssetCounter((c) => c + 1);
     return () => {
       active = false;
     };

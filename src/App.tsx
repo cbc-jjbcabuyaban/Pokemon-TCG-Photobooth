@@ -26,6 +26,12 @@ import { openSeparateGuestWindow } from './utils/windowUtils';
 
 const builtInTemplates = templateConfigData.templates as CardTemplateConfig[];
 
+// Auto-load only photos taken since the operator screen opened; older files in
+// ./incoming_photos (previous sessions, demo files) leave the default card art showing.
+const SESSION_STARTED_AT = Date.now();
+const isFromThisSession = (photo: { timestamp?: number }) =>
+  typeof photo.timestamp === 'number' && photo.timestamp >= SESSION_STARTED_AT - 2000;
+
 // Synthesized audio feedback for live countdown and camera shutter
 function playBeep(freq = 880, duration = 0.12) {
   try {
@@ -195,7 +201,7 @@ export default function App() {
       if (res.ok && contentType && contentType.includes('application/json')) {
         const data = await res.json();
         setTotalPhotosCount(data.totalCount || 0);
-        if (data.latest && data.latest.url && autoLoad && !cardState.isLiveViewActive) {
+        if (data.latest && data.latest.url && isFromThisSession(data.latest) && autoLoad && !cardState.isLiveViewActive) {
           if (data.latest.filename !== cardState.photoFilename) {
             loadImage(data.latest.url, data.latest.filename);
           }
@@ -231,7 +237,7 @@ export default function App() {
       eventSource.onmessage = (event) => {
         try {
           const photo = JSON.parse(event.data);
-          if (photo && photo.url && autoLoad && !cardState.isLiveViewActive) {
+          if (photo && photo.url && isFromThisSession(photo) && autoLoad && !cardState.isLiveViewActive) {
             loadImage(photo.url, photo.filename);
             fetchRecentCards();
           }
