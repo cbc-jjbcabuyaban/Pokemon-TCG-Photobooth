@@ -217,6 +217,37 @@ seedSamplePhotos();
 // API ROUTES
 // -------------------------------------------------------------
 
+// -------------------------------------------------------------
+// CAMERA MIRROR BACKUP FRAMES
+// When a mirror screen can't connect to the camera screen directly (WebRTC blocked by
+// the Wi-Fi), the camera screen posts small JPEG frames here and mirrors fetch the newest.
+// Kept in memory only (one frame), never written to disk.
+// -------------------------------------------------------------
+let mirrorFrame: { buf: Buffer; type: string; facing: string; at: number } | null = null;
+
+app.post('/api/mirror/frame', express.raw({ type: ['image/jpeg', 'image/webp'], limit: '2mb' }), (req: Request, res: Response) => {
+  if (!Buffer.isBuffer(req.body) || req.body.length === 0) return res.status(400).end();
+  mirrorFrame = {
+    buf: req.body,
+    type: req.get('content-type') || 'image/jpeg',
+    facing: req.get('x-facing') === 'back' ? 'back' : 'front',
+    at: Date.now()
+  };
+  res.status(204).end();
+});
+
+app.get('/api/mirror/frame', (_req: Request, res: Response) => {
+  // Older than 5 s = the camera screen stopped sending: no frame
+  if (!mirrorFrame || Date.now() - mirrorFrame.at > 5000) return res.status(204).end();
+  res.set({
+    'Content-Type': mirrorFrame.type,
+    'Cache-Control': 'no-store',
+    'X-Facing': mirrorFrame.facing,
+    'X-Frame-At': String(mirrorFrame.at)
+  });
+  res.send(mirrorFrame.buf);
+});
+
 // Health check
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', time: Date.now() });

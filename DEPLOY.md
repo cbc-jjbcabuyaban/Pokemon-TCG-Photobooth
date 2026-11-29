@@ -44,6 +44,24 @@ npm run dev          # http://localhost:3000; set PORT in .env to change it
 
 To keep event photos on another drive, set `DATA_DIR` in `.env` (see `.env.example`).
 
+## Device setup at an event
+
+| Device | Opens | Camera button (display top bar) |
+|---|---|---|
+| Laptop | `/` (operator) | — |
+| Phone that takes the photos | `/display` | **BACK** or **FRONT** |
+| Tablet or TV that only shows | `/display` | **CAM OFF** (mirror) |
+
+Shortcut links: `/display?camera=back`, `/display?camera=front`, `/display?camera=off`.
+
+- A **CAM OFF** screen never takes photos. It shows the camera screen's live picture,
+  sent directly between the devices (WebRTC). Its SNAP PHOTO button works as a remote shutter.
+- If the Wi-Fi blocks devices from talking to each other (common on hotel and venue
+  guest Wi-Fi), the mirror switches after about 10 s to a slower backup picture through
+  the server, at about 3 frames a second. Your own hotspot or router gives the smooth
+  direct picture.
+- Open everything through the HTTPS address. Phones only allow the camera on HTTPS.
+
 ## Before using it at a real event
 
 - **No login.** Anyone with the URL can open the operator screen and list or download

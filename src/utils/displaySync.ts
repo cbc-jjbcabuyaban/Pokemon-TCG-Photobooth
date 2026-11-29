@@ -15,7 +15,13 @@ export type DisplaySyncMessageType =
   | 'CAPTURE_FROM_GUEST'
   | 'GUEST_PHOTO_CAPTURED'
   | 'PING'
-  | 'PONG';
+  | 'PONG'
+  // Live camera mirror (camera screen -> mirror screens), see cameraMirror.ts
+  | 'MIRROR_HELLO'
+  | 'MIRROR_FALLBACK'
+  | 'RTC_OFFER'
+  | 'RTC_ANSWER'
+  | 'RTC_ICE';
 
 export interface DisplaySyncMessage {
   id?: string;
@@ -32,6 +38,13 @@ export interface DisplaySyncMessage {
     renderedCard?: RenderedCardRecord;
     qrDataUrl?: string;
     downloadUrl?: string;
+    /** Address a message to one screen (its sender id); others ignore it. */
+    to?: string;
+    rtc?: {
+      sdp?: RTCSessionDescriptionInit;
+      candidate?: RTCIceCandidateInit;
+      facing?: 'front' | 'back';
+    };
   };
 }
 
@@ -44,6 +57,8 @@ const STATE_INTERVAL_MS = 80;
 const MAX_INLINE_IMAGE_CHARS = 200_000;
 
 const SENDER_ID = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+/** This page's id on the sync channel (used to address messages to one screen). */
+export const SYNC_SENDER_ID = SENDER_ID;
 
 let broadcastChannel: BroadcastChannel | null = null;
 let messageCounter = 0;

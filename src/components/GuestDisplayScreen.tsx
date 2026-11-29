@@ -9,6 +9,7 @@ import { CardState, CardTemplateConfig, RenderedCardRecord } from '../types/card
 import { renderCardToCanvas } from '../utils/canvasRenderer';
 import { CARD_WIDTH_PX, CARD_HEIGHT_PX, CARD_CORNER_RADIUS_CSS } from '../utils/cardLogic';
 import { subscribeDisplaySync, broadcastDisplayMessage } from '../utils/displaySync';
+import { CameraMirror, MirrorStatus } from '../utils/cameraMirror';
 import { PokemonEnvironmentBackground } from './PokemonEnvironment';
 import { PokemonArenaBackground } from './PokemonArenaBackground';
 import { SkyMeadowBackground } from './SkyMeadowBackground';
@@ -354,6 +355,44 @@ export const GuestDisplayScreen: React.FC = () => {
     img.src = url;
   }, []);
 
+  // ---- Live camera mirror -----------------------------------------------------------
+  // A screen with its camera on streams it to screens set to "camera off", which show it
+  // live (direct WebRTC) or, if the Wi-Fi blocks that, as backup frames via the server.
+  const mirrorRef = useRef<CameraMirror | null>(null);
+  const mirrorVideoRef = useRef<HTMLVideoElement | null>(null);
+  const backupCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const backupFrameAtRef = useRef(0);
+  const mirrorFacingRef = useRef<'front' | 'back'>('front');
+  const [mirrorStatus, setMirrorStatus] = useState<MirrorStatus>('off');
+
+  useEffect(() => {
+    const mirror = new CameraMirror({
+      onRemoteStream: (stream, facing) => {
+        mirrorFacingRef.current = facing;
+        const v = mirrorVideoRef.current;
+        if (v) {
+          v.srcObject = stream;
+          if (stream) v.play().catch(() => {});
+        }
+      },
+      onBackupFrame: (img, facing) => {
+        mirrorFacingRef.current = facing;
+        const c = backupCanvasRef.current ?? (backupCanvasRef.current = document.createElement('canvas'));
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        c.getContext('2d')?.drawImage(img, 0, 0);
+        backupFrameAtRef.current = Date.now();
+      },
+      onStatus: setMirrorStatus,
+      getLocalVideo: () => videoRef.current
+    });
+    mirrorRef.current = mirror;
+    return () => {
+      mirror.dispose();
+      mirrorRef.current = null;
+    };
+  }, []);
+
   // Camera stream for the guest screen. Tries the preferred 1080p front camera, then
   // any camera; on failure shows the reason on screen instead of a fake feed.
   useEffect(() => {
@@ -376,6 +415,7 @@ export const GuestDisplayScreen: React.FC = () => {
         // Mirror-only screen: no camera
         if (videoRef.current) videoRef.current.srcObject = null;
         setCameraStatus({ state: 'off' });
+        mirrorRef.current?.startViewer();
         return;
       }
       setCameraStatus({ state: 'starting' });
@@ -419,6 +459,7 @@ export const GuestDisplayScreen: React.FC = () => {
           await videoRef.current.play().catch(() => {});
         }
         setCameraStatus({ state: 'ready' });
+        mirrorRef.current?.setCamera(stream, cameraMode === 'back' ? 'back' : 'front');
       } catch (err) {
         if (!cancelled) setCameraStatus({ state: 'error', message: explain(err) });
       }
@@ -428,6 +469,8 @@ export const GuestDisplayScreen: React.FC = () => {
 
     return () => {
       cancelled = true;
+      mirrorRef.current?.stopViewer();
+      mirrorRef.current?.setCamera(null, 'front');
       if (stream) stream.getTracks().forEach((t) => t.stop());
     };
   }, [cameraAttempt, cameraMode]);
@@ -448,6 +491,7 @@ export const GuestDisplayScreen: React.FC = () => {
 
     const unsubscribe = subscribeDisplaySync((msg) => {
       setIsSynced(true);
+      if (mirrorRef.current?.handleMessage(msg)) return;
 
       if (msg.type === 'SYNC_STATE' && msg.payload) {
         if (msg.payload.cardState) {
@@ -631,7 +675,17 @@ export const GuestDisplayScreen: React.FC = () => {
         const ctx = canvas.getContext('2d');
         // Live camera preview when a real camera is running; otherwise the card shows
         // the photo (or the default card art) instead of the simulated demo feed
-        const videoEl = videoRef.current && videoRef.current.readyState >= 2 ? videoRef.current : null;
+        let videoEl: HTMLVideoElement | HTMLCanvasElement | null = null;
+        let facing: 'front' | 'back' = cameraModeRef.current === 'back' ? 'back' : 'front';
+        if (cameraModeRef.current === 'off') {
+          // Mirror screen: live stream from the camera screen, or recent backup frame
+          const mv = mirrorVideoRef.current;
+          if (mv && mv.readyState >= 2 && mv.videoWidth > 0) videoEl = mv;
+          else if (backupCanvasRef.current && Date.now() - backupFrameAtRef.current < 3000) videoEl = backupCanvasRef.current;
+          facing = mirrorFacingRef.current;
+        } else if (videoRef.current && videoRef.current.readyState >= 2) {
+          videoEl = videoRef.current;
+        }
         // The guest screen decides live view itself: the camera shows while guests pose
         // (no photo yet, or during the countdown); otherwise the photo or default art shows.
         const cs = cardStateRef.current;
@@ -643,7 +697,7 @@ export const GuestDisplayScreen: React.FC = () => {
           lastDraw = now;
           renderCardToCanvas(
             ctx,
-            { ...cs, isLiveViewActive: live, isMirrorMode: cameraModeRef.current === 'front' && cs.isMirrorMode },
+            { ...cs, isLiveViewActive: live, isMirrorMode: facing === 'front' && cs.isMirrorMode },
             currentTemplateRef.current,
             photoSaved ? null : photoImageRef.current,
             videoEl
@@ -665,6 +719,14 @@ export const GuestDisplayScreen: React.FC = () => {
       {/* Offscreen camera feeds (not display:none so hardware video decoding stays active) */}
       <video
         ref={videoRef}
+        autoPlay
+        playsInline
+        muted
+        className="fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none"
+      />
+      {/* Live picture received from the camera screen (mirror screens) */}
+      <video
+        ref={mirrorVideoRef}
         autoPlay
         playsInline
         muted
@@ -888,6 +950,15 @@ export const GuestDisplayScreen: React.FC = () => {
               />
             </div>
           </div>
+
+          {/* Mirror screen: connection state to the camera screen */}
+          {cameraMode === 'off' && mirrorStatus !== 'live' && (
+            <div className="absolute top-3 left-3 z-30 max-w-[75%] px-2.5 py-1.5 rounded-lg bg-slate-950/85 border border-white/20 text-[10px] sm:text-xs text-white leading-snug pointer-events-none">
+              {mirrorStatus === 'backup'
+                ? 'Backup preview via the server (slower). This Wi-Fi blocks a direct link to the camera screen.'
+                : 'Looking for the camera screen… open /display with its camera on.'}
+            </div>
+          )}
 
           {/* Camera problem / missed capture: shown over the card so the operator sees why */}
           {(cameraStatus.state === 'error' || captureNotice) && (
