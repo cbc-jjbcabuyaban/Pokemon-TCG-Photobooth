@@ -366,7 +366,7 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
                         >
                           {tpl.name}
                         </button>
-                        {onDeleteTemplate && (
+                        {onDeleteTemplate && tpl.isCustom && (
                           <button
                             type="button"
                             onClick={(e) => {

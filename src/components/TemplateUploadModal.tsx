@@ -35,6 +35,7 @@ interface TemplateUploadModalProps {
   onDeleteTemplate?: (id: string) => Promise<void>;
   onRestoreTemplates?: () => Promise<void> | void;
   currentTemplateId: TemplateId;
+  onSelectTemplate?: (id: string) => void;
 }
 
 type TabMode = 'graphic' | 'calibrator' | 'details' | 'json';
@@ -46,7 +47,8 @@ export const TemplateUploadModal: React.FC<TemplateUploadModalProps> = ({
   existingTemplates,
   onDeleteTemplate,
   onRestoreTemplates,
-  currentTemplateId
+  currentTemplateId,
+  onSelectTemplate
 }) => {
   const [activeTab, setActiveTab] = useState<TabMode>('graphic');
   const [templateDraft, setTemplateDraft] = useState<CardTemplateConfig>(() =>
@@ -532,10 +534,20 @@ export const TemplateUploadModal: React.FC<TemplateUploadModalProps> = ({
                         {existingTemplates.map((t) => (
                           <div
                             key={t.id}
-                            className={`p-3 rounded-xl border flex items-center justify-between text-xs transition-colors ${
+                            role="button"
+                            tabIndex={0}
+                            title={currentTemplateId === t.id ? 'Current layout' : `Use ${t.name}`}
+                            onClick={() => onSelectTemplate?.(t.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                onSelectTemplate?.(t.id);
+                              }
+                            }}
+                            className={`p-3 rounded-xl border flex items-center justify-between text-xs transition-colors cursor-pointer ${
                               currentTemplateId === t.id
                                 ? 'bg-[#1e2029] border-amber-500/60 text-white'
-                                : 'bg-[#15171e] border-[#242733] text-zinc-300'
+                                : 'bg-[#15171e] border-[#242733] text-zinc-300 hover:border-amber-500/40 hover:text-white'
                             }`}
                           >
                             <div>
@@ -556,10 +568,16 @@ export const TemplateUploadModal: React.FC<TemplateUploadModalProps> = ({
                               </span>
                             </div>
                             <div className="flex items-center gap-2">
-                              {onDeleteTemplate && existingTemplates.length > 1 && (
+                              {currentTemplateId === t.id && (
+                                <span className="text-[10px] font-mono text-amber-400">IN USE</span>
+                              )}
+                              {onDeleteTemplate && t.isCustom && existingTemplates.length > 1 && (
                                 <button
                                   type="button"
-                                  onClick={() => onDeleteTemplate(t.id)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDeleteTemplate(t.id);
+                                  }}
                                   className="text-zinc-500 hover:text-red-400 p-1 cursor-pointer transition-colors"
                                   title={`Delete ${t.name} template`}
                                 >

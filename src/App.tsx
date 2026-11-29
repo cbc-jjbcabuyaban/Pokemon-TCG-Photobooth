@@ -292,7 +292,8 @@ export default function App() {
           combined.push(ct);
         }
       }
-      const filtered = combined.filter((t) => !deletedIds.includes(t.id));
+      // Built-in layouts always stay; only uploaded (custom) layouts can be deleted
+      const filtered = combined.filter((t) => !t.isCustom || !deletedIds.includes(t.id));
       return filtered.length > 0 ? filtered : builtInTemplates;
     });
   }, []);
@@ -355,6 +356,7 @@ export default function App() {
   }, []);
 
   const handleDeleteTemplate = useCallback(async (id: string) => {
+    if (builtInTemplates.some((t) => t.id === id)) return; // built-in layouts can't be deleted
     try {
       await fetch(`/api/templates/${encodeURIComponent(id)}`, { method: 'DELETE' });
     } catch {}
@@ -428,6 +430,19 @@ export default function App() {
   useEffect(() => {
     fetchCustomTemplates();
   }, [fetchCustomTemplates]);
+
+  // Switch the card to another layout (from the Layouts window)
+  const handleSelectTemplate = useCallback((id: string) => {
+    const tpl = availableTemplates.find((t) => t.id === id);
+    if (!tpl) return;
+    setCardState((prev) => ({
+      ...prev,
+      templateId: tpl.id,
+      stage: tpl.defaultStage,
+      hp: tpl.defaultHp,
+      selectedAttackIndex: 0
+    }));
+  }, [availableTemplates]);
 
   // Update card state helper
   const handleUpdateState = useCallback((partial: Partial<CardState>) => {
@@ -1280,6 +1295,10 @@ export default function App() {
         onDeleteTemplate={handleDeleteTemplate}
         onRestoreTemplates={handleRestoreTemplates}
         currentTemplateId={cardState.templateId}
+        onSelectTemplate={(id) => {
+          handleSelectTemplate(id);
+          setIsTemplateModalOpen(false);
+        }}
       />
 
       <GuestDisplayModal
