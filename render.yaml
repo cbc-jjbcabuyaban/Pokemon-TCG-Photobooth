@@ -1,25 +1,27 @@
-# Render Blueprint for PokéBooth: one Node web service plus a persistent disk.
+# Render Blueprint for PokéBooth on the FREE plan: one Node web service, no disk.
 # In Render: New + > Blueprint > pick this repo and branch. See DEPLOY.md.
+#
+# Free plan limits (they shape how the booth must be used):
+# - No persistent disk: guest photos, printed cards and uploaded templates are wiped
+#   whenever the service restarts, redeploys or sleeps. Save/print cards during the event.
+# - Sleeps after 15 min with no visitors; the first visit after that takes ~1 min to wake.
+#   An open operator screen keeps it awake (it checks the server every 3 s).
 services:
   - type: web
     name: pokebooth
     runtime: node
-    # Persistent disks need a paid instance; free instances also sleep when idle.
-    plan: starter
+    plan: free
     # NODE_ENV=production also applies to the build, so dev-only tools are skipped.
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
-    # Live screen sync and saved photos live in this one instance: keep it at 1.
+    # Live screen sync lives in this one instance: keep it at 1.
     numInstances: 1
     envVars:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
         value: 24.11.1
-      - key: DATA_DIR
-        value: /var/data
-    disk:
-      name: pokebooth-data
-      mountPath: /var/data
-      sizeGB: 1
+    # Paid upgrade later: switch plan to "starter" and add a disk so photos survive:
+    #   disk: { name: pokebooth-data, mountPath: /var/data, sizeGB: 1 }
+    #   plus an env var DATA_DIR=/var/data
