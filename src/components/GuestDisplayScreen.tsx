@@ -11,6 +11,7 @@ import { CARD_WIDTH_PX, CARD_HEIGHT_PX, CARD_CORNER_RADIUS_CSS } from '../utils/
 import { subscribeDisplaySync, broadcastDisplayMessage } from '../utils/displaySync';
 import { PokemonEnvironmentBackground } from './PokemonEnvironment';
 import { PokemonArenaBackground } from './PokemonArenaBackground';
+import { SkyMeadowBackground } from './SkyMeadowBackground';
 import { DynamicWeatherSystem, WeatherMode } from './DynamicWeatherSystem';
 import { VIRTUAL_BACKGROUNDS } from '../config/virtualBackgrounds';
 import { createCompositedSnapshot } from '../utils/chromaKeyEngine';
@@ -25,6 +26,10 @@ import {
   Palette,
   CloudSun
 } from 'lucide-react';
+
+type BgTheme = 'sky_meadow' | '8bit_overworld' | 'arena';
+const BG_THEMES: BgTheme[] = ['sky_meadow', '8bit_overworld', 'arena'];
+const BG_THEME_LABELS: Record<BgTheme, string> = { sky_meadow: 'SKY', '8bit_overworld': '8-BIT', arena: 'ARENA' };
 
 const defaultTemplates = templateConfigData.templates as CardTemplateConfig[];
 
@@ -154,7 +159,7 @@ export const GuestDisplayScreen: React.FC = () => {
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [isSynced, setIsSynced] = useState<boolean>(false);
   const [showControls, setShowControls] = useState<boolean>(true);
-  const [bgTheme, setBgTheme] = useState<'8bit_overworld' | 'arena'>('8bit_overworld');
+  const [bgTheme, setBgTheme] = useState<BgTheme>('sky_meadow');
   const [weatherMode, setWeatherMode] = useState<WeatherMode>('petals');
   const [isPortrait, setIsPortrait] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
@@ -625,8 +630,10 @@ export const GuestDisplayScreen: React.FC = () => {
         <div className="fixed inset-0 z-50 bg-white pointer-events-none transition-opacity duration-150 opacity-100" />
       )}
 
-      {/* Dynamic 8-Bit Overworld Pokémon Environment or Arena Background */}
-      {bgTheme === '8bit_overworld' ? (
+      {/* Background: animated pixel sky (default), 8-bit forest overworld, or arena */}
+      {bgTheme === 'sky_meadow' ? (
+        <SkyMeadowBackground />
+      ) : bgTheme === '8bit_overworld' ? (
         <>
           <PokemonEnvironmentBackground soundEnabled={soundEnabled} isPortrait={isPortrait} />
           <DynamicWeatherSystem mode={weatherMode} showSelector={false} />
@@ -673,7 +680,8 @@ export const GuestDisplayScreen: React.FC = () => {
             <span className={`w-2 h-2 rounded-full ${isSynced ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-400'}`} />
           </div>
 
-          {/* Weather Effect Toggle (Petals -> Leaves -> Rain -> Clouds) */}
+          {/* Weather Effect Toggle (Petals -> Leaves -> Rain -> Clouds), only for the 8-bit forest */}
+          {bgTheme === '8bit_overworld' && (
           <button
             type="button"
             onClick={() => {
@@ -689,17 +697,18 @@ export const GuestDisplayScreen: React.FC = () => {
               {weatherMode}
             </span>
           </button>
+          )}
 
           {/* Theme Mode Toggle (8-Bit Overworld vs Dark Stadium Arena) */}
           <button
             type="button"
-            onClick={() => setBgTheme((prev) => (prev === '8bit_overworld' ? 'arena' : '8bit_overworld'))}
+            onClick={() => setBgTheme((prev) => BG_THEMES[(BG_THEMES.indexOf(prev) + 1) % BG_THEMES.length])}
             className="h-8 sm:h-9 px-2 sm:px-3 rounded-xl bg-purple-900/80 hover:bg-purple-800 border-2 border-purple-400 flex items-center gap-1.5 transition-colors cursor-pointer text-purple-200 shadow"
-            title="Toggle Background Theme (8-Bit Route / Arena)"
+            title="Change background (Sky / 8-Bit / Arena)"
           >
             <Palette className="w-3.5 h-3.5 text-purple-300" />
             <span className="hidden lg:inline text-[9px] sm:text-[10px] font-pixel">
-              {bgTheme === '8bit_overworld' ? '8-BIT' : 'ARENA'}
+              {BG_THEME_LABELS[bgTheme]}
             </span>
           </button>
 
@@ -794,7 +803,7 @@ export const GuestDisplayScreen: React.FC = () => {
           className="relative transition-all duration-150 shrink-0 flex items-center justify-center"
         >
           {/* Card Presentation Container with Stadium Pedestal Glow */}
-          <div style={{ borderRadius: CARD_CORNER_RADIUS_CSS }} className="relative w-full h-full shadow-[0_25px_80px_rgba(0,0,0,0.95),0_0_60px_rgba(255,203,5,0.12)] border border-white/20 bg-black flex items-center justify-center overflow-hidden">
+          <div style={{ borderRadius: CARD_CORNER_RADIUS_CSS }} className="relative w-full h-full shadow-[0_12px_26px_rgba(0,0,0,0.45)] border border-white/20 bg-black flex items-center justify-center overflow-hidden">
             <canvas
               ref={canvasRef}
               width={CARD_WIDTH_PX}
