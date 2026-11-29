@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import 'dotenv/config'; // optional local overrides from .env (see .env.example)
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
@@ -17,14 +18,21 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
+// Behind a hosting proxy (Render), trust X-Forwarded-* so req.protocol is https
+// and QR download links point at the public https address.
+app.set('trust proxy', 1);
+
 // Increase payload limits for 300 DPI high-res canvas data URLs
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
-// Folders
-const INCOMING_DIR = path.resolve(__dirname, 'incoming_photos');
-const RENDERED_DIR = path.resolve(__dirname, 'rendered_cards');
-const TEMPLATES_DIR = path.resolve(__dirname, 'templates');
+// Folders. DATA_DIR puts guest photos, printed cards and custom templates somewhere
+// other than the app folder: a persistent disk on Render (e.g. /var/data), or any
+// local folder or drive (e.g. D:/PokeBooth). Defaults to the app folder.
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : __dirname;
+const INCOMING_DIR = path.resolve(DATA_DIR, 'incoming_photos');
+const RENDERED_DIR = path.resolve(DATA_DIR, 'rendered_cards');
+const TEMPLATES_DIR = path.resolve(DATA_DIR, 'templates');
 const TEMPLATES_OVERLAYS_DIR = path.resolve(TEMPLATES_DIR, 'overlays');
 
 if (!fs.existsSync(INCOMING_DIR)) {

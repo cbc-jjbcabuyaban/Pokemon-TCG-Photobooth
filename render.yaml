@@ -1,0 +1,25 @@
+# Render Blueprint for PokéBooth: one Node web service plus a persistent disk.
+# In Render: New + > Blueprint > pick this repo and branch. See DEPLOY.md.
+services:
+  - type: web
+    name: pokebooth
+    runtime: node
+    # Persistent disks need a paid instance; free instances also sleep when idle.
+    plan: starter
+    # NODE_ENV=production also applies to the build, so dev-only tools are skipped.
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    # Live screen sync and saved photos live in this one instance: keep it at 1.
+    numInstances: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 24.11.1
+      - key: DATA_DIR
+        value: /var/data
+    disk:
+      name: pokebooth-data
+      mountPath: /var/data
+      sizeGB: 1
