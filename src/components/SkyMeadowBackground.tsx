@@ -85,12 +85,19 @@ function makeCloudSprite(width: number, rand: () => number): HTMLCanvasElement {
   if (width < 14) return makeSmallCloudSprite(width, rand);
   const puffCount = Math.max(1, Math.round(width / 9));
   const puffs: Array<{ cx: number; cy: number; r: number }> = [];
-  const base = Math.max(3, Math.round(width * 0.42));
+  let base = Math.max(3, Math.round(width * 0.42));
   for (let i = 0; i < puffCount; i++) {
     const t = puffCount === 1 ? 0.5 : i / (puffCount - 1);
     const hump = Math.sin(t * Math.PI); // taller in the middle
     const r = Math.max(2, Math.round((width / puffCount) * (0.55 + 0.35 * hump) + rand() * 2));
     puffs.push({ cx: Math.round(r + t * (width - 2 * r)), cy: base - Math.round(r * (0.45 + 0.4 * hump)), r });
+  }
+  // Make room above the tallest puff so no cloud gets a flat, cut-off top
+  const topMost = Math.min(...puffs.map((p) => p.cy - p.r));
+  const lift = topMost < 1 ? Math.ceil(1 - topMost) : 0;
+  if (lift) {
+    puffs.forEach((p) => (p.cy += lift));
+    base += lift;
   }
   const h = base + 2;
   const c = document.createElement('canvas');
