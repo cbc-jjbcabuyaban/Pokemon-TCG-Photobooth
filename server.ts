@@ -8,6 +8,9 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
+import https from 'https';
+import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import chokidar from 'chokidar';
 import QRCode from 'qrcode';
@@ -17,6 +20,8 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+const HTTPS_PORT = process.env.HTTPS_PORT ? parseInt(process.env.HTTPS_PORT, 10) : 3443;
+let activeHttpsUrl: string | null = null;
 
 // Behind a hosting proxy (Render), trust X-Forwarded-* so req.protocol is https
 // and QR download links point at the public https address.
@@ -34,6 +39,155 @@ const INCOMING_DIR = path.resolve(DATA_DIR, 'incoming_photos');
 const RENDERED_DIR = path.resolve(DATA_DIR, 'rendered_cards');
 const TEMPLATES_DIR = path.resolve(DATA_DIR, 'templates');
 const TEMPLATES_OVERLAYS_DIR = path.resolve(TEMPLATES_DIR, 'overlays');
+const WIFI_CONFIG_PATH = path.resolve(DATA_DIR, 'wifi_config.json');
+const CERTS_DIR = path.resolve(DATA_DIR, 'certs');
+
+interface WifiConfig {
+  ssid: string;
+  password: string;
+  security: 'WPA' | 'WEP' | 'nopass';
+}
+
+/** Detects the best local LAN IPv4 address so phones on the same Wi-Fi/hotspot can reach this server. */
+function getLocalLanIp(): string | null {
+  try {
+    const nets = os.networkInterfaces();
+    const candidates: Array<{ name: string; address: string }> = [];
+    for (const [name, addrs] of Object.entries(nets)) {
+      if (!addrs) continue;
+      for (const info of addrs) {
+        if (info.family === 'IPv4' && !info.internal) {
+          candidates.push({ name, address: info.address });
+        }
+      }
+    }
+    if (candidates.length === 0) return null;
+    // Prefer standard private LAN addresses (192.168.x.x, 10.x.x.x, 172.16-31.x.x)
+    const privateNet = candidates.find(
+      (c) =>
+        c.address.startsWith('192.168.') ||
+        c.address.startsWith('10.') ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(c.address)
+    );
+    return (privateNet || candidates[0]).address;
+  } catch {
+    return null;
+  }
+}
+
+function readWifiConfig(): WifiConfig {
+  try {
+    if (fs.existsSync(WIFI_CONFIG_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(WIFI_CONFIG_PATH, 'utf-8'));
+      const ssid = typeof parsed.ssid === 'string' ? parsed.ssid.trim() : '';
+      const password = typeof parsed.password === 'string' ? parsed.password : '';
+      const security: WifiConfig['security'] =
+        parsed.security === 'WEP' || parsed.security === 'nopass' ? parsed.security : password ? 'WPA' : 'nopass';
+      return { ssid, password, security };
+    }
+  } catch {}
+  const envSsid = (process.env.WIFI_SSID || '').trim();
+  const envPass = process.env.WIFI_PASSWORD || '';
+  return {
+    ssid: envSsid,
+    password: envPass,
+    security: envPass ? 'WPA' : 'nopass'
+  };
+}
+
+function escapeWifiField(val: string): string {
+  return val.replace(/([\\;,:"])/g, '\\$1');
+}
+
+function resolvePublicBaseUrl(req: Request): { baseUrl: string; lanIp: string | null } {
+  const lanIp = getLocalLanIp();
+  const reqHost = req.get('host') || `localhost:${PORT}`;
+  const isLoopback = /^localhost(:\d+)?$/i.test(reqHost) || /^127\.0\.0\.1(:\d+)?$/.test(reqHost);
+  const isLocalHttps = Boolean(lanIp && reqHost === `${lanIp}:${HTTPS_PORT}`);
+  // Always serve guest card download QRs over local HTTP when running locally so guest phones
+  // never hit a self-signed certificate warning when scanning to download their card.
+  if ((isLoopback || isLocalHttps) && lanIp) {
+    return { baseUrl: `http://${lanIp}:${PORT}`, lanIp };
+  }
+  return { baseUrl: `${req.protocol}://${reqHost}`, lanIp };
+}
+
+/**
+ * Generates (and caches) a self-signed TLS cert with SANs for localhost + the current LAN IP
+ * so phones/tablets on local Wi-Fi can open https://<lanIp>:3443/display and use their camera.
+ */
+function ensureLocalHttpsCert(lanIp: string | null): { key: Buffer; cert: Buffer } | null {
+  try {
+    if (!fs.existsSync(CERTS_DIR)) {
+      fs.mkdirSync(CERTS_DIR, { recursive: true });
+    }
+    const keyPath = path.join(CERTS_DIR, 'local-key.pem');
+    const certPath = path.join(CERTS_DIR, 'local-cert.pem');
+    const ipStampPath = path.join(CERTS_DIR, 'local-cert.ip');
+    const expectedStamp = lanIp || 'localhost';
+
+    const cachedStamp = fs.existsSync(ipStampPath) ? fs.readFileSync(ipStampPath, 'utf-8').trim() : '';
+    if (fs.existsSync(keyPath) && fs.existsSync(certPath) && cachedStamp === expectedStamp) {
+      return {
+        key: fs.readFileSync(keyPath),
+        cert: fs.readFileSync(certPath)
+      };
+    }
+
+    const sanEntries = ['DNS:localhost', 'IP:127.0.0.1'];
+    if (lanIp) sanEntries.push(`IP:${lanIp}`);
+
+    const cfgPath = path.join(CERTS_DIR, 'openssl.cnf');
+    const cfg = [
+      '[req]',
+      'default_bits = 2048',
+      'prompt = no',
+      'default_md = sha256',
+      'x509_extensions = v3_req',
+      'distinguished_name = dn',
+      '[dn]',
+      'CN = PokeBooth Local',
+      '[v3_req]',
+      'basicConstraints = CA:FALSE',
+      'keyUsage = digitalSignature, keyEncipherment',
+      'extendedKeyUsage = serverAuth',
+      `subjectAltName = ${sanEntries.join(',')}`
+    ].join('\n');
+    fs.writeFileSync(cfgPath, cfg, 'utf-8');
+
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-sha256',
+        '-days',
+        '365',
+        '-nodes',
+        '-keyout',
+        keyPath,
+        '-out',
+        certPath,
+        '-config',
+        cfgPath,
+        '-extensions',
+        'v3_req'
+      ],
+      { stdio: 'ignore' }
+    );
+    fs.writeFileSync(ipStampPath, expectedStamp, 'utf-8');
+
+    return {
+      key: fs.readFileSync(keyPath),
+      cert: fs.readFileSync(certPath)
+    };
+  } catch (err) {
+    console.warn('[PokéBooth Server] Could not create local HTTPS cert (openssl unavailable):', err);
+    return null;
+  }
+}
 
 if (!fs.existsSync(INCOMING_DIR)) {
   fs.mkdirSync(INCOMING_DIR, { recursive: true });
@@ -567,13 +721,64 @@ app.get('/api/cards/download/:filename', (req: Request, res: Response) => {
   res.download(targetPath, safeFilename);
 });
 
-// Generate QR Code data URL for guest mobile download
+// Mobile-friendly 100% offline card download page (no external assets required)
+app.get('/card/:filename', (req: Request, res: Response) => {
+  const safeFilename = path.basename(req.params.filename);
+  const targetPath = path.join(RENDERED_DIR, safeFilename);
+
+  if (!fs.existsSync(targetPath)) {
+    return res.status(404).send('Card not found');
+  }
+
+  const encoded = encodeURIComponent(safeFilename);
+  const imgUrl = `/rendered_cards/${encoded}`;
+  const dlUrl = `/api/cards/download/${encoded}`;
+
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Your PokéBooth Card</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; padding: 20px 16px 32px;
+      background: #0b0e17; color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    }
+    h1 { margin: 0; font-size: 18px; letter-spacing: 0.04em; color: #ffcb05; text-align: center; }
+    .card-img {
+      width: 100%; max-width: 380px; border-radius: 18px;
+      box-shadow: 0 18px 40px rgba(0,0,0,0.65); border: 2px solid rgba(255,255,255,0.18);
+      display: block;
+    }
+    .btn {
+      display: inline-block; width: 100%; max-width: 380px; text-align: center;
+      padding: 15px 20px; border-radius: 14px; background: #ffcb05; color: #0f172a;
+      font-weight: 800; font-size: 16px; text-decoration: none;
+      box-shadow: 0 6px 18px rgba(255, 203, 5, 0.25);
+    }
+    .tip { margin: 0; font-size: 13px; color: #94a3b8; text-align: center; max-width: 340px; line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <h1>★ YOUR POKÉBOOTH CARD ★</h1>
+  <img class="card-img" src="${imgUrl}" alt="Your PokéBooth Card" />
+  <a class="btn" href="${dlUrl}" download="${escapeXml(safeFilename)}">Download Full 300 DPI Card</a>
+  <p class="tip">On iPhone: tap Download or press and hold the card image above, then tap <strong>Save to Photos</strong>.</p>
+</body>
+</html>`);
+});
+
+// Generate QR Code data URL for guest mobile download (auto-uses LAN IP when accessed on localhost)
 app.get('/api/qr/:filename', async (req: Request, res: Response) => {
   try {
     const safeFilename = path.basename(req.params.filename);
-    const host = req.get('host') || `localhost:${PORT}`;
-    const protocol = req.protocol;
-    const downloadUrl = `${protocol}://${host}/api/cards/download/${encodeURIComponent(safeFilename)}`;
+    const { baseUrl, lanIp } = resolvePublicBaseUrl(req);
+    const downloadUrl = `${baseUrl}/card/${encodeURIComponent(safeFilename)}`;
 
     const qrDataUrl = await QRCode.toDataURL(downloadUrl, {
       margin: 1,
@@ -584,7 +789,71 @@ app.get('/api/qr/:filename', async (req: Request, res: Response) => {
       }
     });
 
-    res.json({ qrDataUrl, downloadUrl });
+    res.json({ qrDataUrl, downloadUrl, lanIp });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Local Booth Wi-Fi config & Wi-Fi Join QR code (works 100% offline with router/hotspot)
+app.get('/api/network/wifi', async (req: Request, res: Response) => {
+  try {
+    const config = readWifiConfig();
+    const { baseUrl, lanIp } = resolvePublicBaseUrl(req);
+    let wifiQrDataUrl: string | null = null;
+    if (config.ssid) {
+      const sec = config.password ? (config.security === 'WEP' ? 'WEP' : 'WPA') : 'nopass';
+      const wifiPayload = `WIFI:T:${sec};S:${escapeWifiField(config.ssid)};P:${escapeWifiField(config.password)};;`;
+      wifiQrDataUrl = await QRCode.toDataURL(wifiPayload, {
+        margin: 1,
+        width: 280,
+        color: { dark: '#0f172a', light: '#ffffff' }
+      });
+    }
+    res.json({
+      ...config,
+      lanIp,
+      port: PORT,
+      baseUrl,
+      httpsDisplayUrl: activeHttpsUrl ? `${activeHttpsUrl}/display` : null,
+      wifiQrDataUrl
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/network/wifi', async (req: Request, res: Response) => {
+  try {
+    const ssid = typeof req.body?.ssid === 'string' ? req.body.ssid.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const security: WifiConfig['security'] = password
+      ? req.body?.security === 'WEP'
+        ? 'WEP'
+        : 'WPA'
+      : 'nopass';
+    const nextConfig: WifiConfig = { ssid, password, security };
+    fs.writeFileSync(WIFI_CONFIG_PATH, JSON.stringify(nextConfig, null, 2), 'utf-8');
+
+    const { baseUrl, lanIp } = resolvePublicBaseUrl(req);
+    let wifiQrDataUrl: string | null = null;
+    if (ssid) {
+      const wifiPayload = `WIFI:T:${security};S:${escapeWifiField(ssid)};P:${escapeWifiField(password)};;`;
+      wifiQrDataUrl = await QRCode.toDataURL(wifiPayload, {
+        margin: 1,
+        width: 280,
+        color: { dark: '#0f172a', light: '#ffffff' }
+      });
+    }
+    res.json({
+      success: true,
+      ...nextConfig,
+      lanIp,
+      port: PORT,
+      baseUrl,
+      httpsDisplayUrl: activeHttpsUrl ? `${activeHttpsUrl}/display` : null,
+      wifiQrDataUrl
+    });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -710,10 +979,32 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
+    const lanIp = getLocalLanIp();
     console.log(`[PokéBooth Server] Live on http://0.0.0.0:${PORT}`);
+    if (lanIp) {
+      console.log(`[PokéBooth Server] Local LAN: http://${lanIp}:${PORT}`);
+    }
     console.log(`[PokéBooth Server] Watching hotfolder: ${INCOMING_DIR}`);
     console.log(`[PokéBooth Server] Archiving rendered cards to: ${RENDERED_DIR}`);
   });
+
+  // Start local HTTPS server on HTTPS_PORT (default 3443) so phones/tablets on local Wi-Fi
+  // can access their own camera at https://<lanIp>:3443/display (skipped on Render/cloud).
+  const enableLocalHttps = process.env.DISABLE_HTTPS !== 'true' && !process.env.RENDER;
+  if (enableLocalHttps) {
+    const lanIp = getLocalLanIp();
+    const creds = ensureLocalHttpsCert(lanIp);
+    if (creds) {
+      const httpsServer = https.createServer(creds, app);
+      httpsServer.on('error', (err: any) => {
+        console.warn(`[PokéBooth Server] Local HTTPS port ${HTTPS_PORT} unavailable:`, err?.message || err);
+      });
+      httpsServer.listen(HTTPS_PORT, '0.0.0.0', () => {
+        activeHttpsUrl = `https://${lanIp || 'localhost'}:${HTTPS_PORT}`;
+        console.log(`[PokéBooth Server] HTTPS Camera Display: ${activeHttpsUrl}/display`);
+      });
+    }
+  }
 }
 
 startServer().catch((err) => {

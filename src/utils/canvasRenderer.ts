@@ -17,6 +17,8 @@ import {
 
 /** Real cards are set in Gill Sans. Gill Sans MT ships with Windows/Office; Cabin is a free look-alike. */
 export const CARD_FONT_STACK = '"Gill Sans MT", "Gill Sans", "Gill Sans Nova", Cabin, "Segoe UI", sans-serif';
+/** Tall condensed numerals & GX logo used on official Sun & Moon / TAG TEAM GX cards (Futura Condensed / Barlow Condensed). */
+const CARD_NUM_FONT_STACK = '"Futura Condensed ExtraBold", "Futura-CondensedExtraBold", "Barlow Condensed", "Gill Sans", sans-serif';
 
 const SUPPORTER_FRAME_URL = '/templates/trainer_supporter_frame.png?v=7';
 
@@ -443,6 +445,226 @@ function drawTrainerText(
   }
 }
 
+type PokemonTcgEnergyType =
+  | 'grass'
+  | 'fire'
+  | 'water'
+  | 'fighting'
+  | 'colorless'
+  | 'metal'
+  | 'lightning'
+  | 'psychic'
+  | 'darkness'
+  | 'dragon'
+  | 'fairy';
+
+/**
+ * Renders the exact official Pokémon TCG Energy PNG icon from /templates/energies/<type>.png
+ * (sliced directly from the user's provided energy icon sheet).
+ */
+function drawPokemonTcgEnergyIcon(
+  ctx: CanvasRenderingContext2D,
+  type: PokemonTcgEnergyType,
+  cx: number,
+  cy: number,
+  radius = 15
+) {
+  const img = getCachedTemplateImage(`/templates/energies/${type}.png?v=1`);
+  if (!isImageReady(img)) return;
+  ctx.save();
+  // Subtle white ring + soft shadow so the official icon stays crisp over any photo
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetY = 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius + 1.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+
+  const size = radius * 2;
+  ctx.drawImage(img, cx - radius, cy - radius, size, size);
+  ctx.restore();
+}
+
+/**
+ * Draws only the dynamic text & emblems over the real TAG TEAM GX frame PNG
+ * (/templates/tag_team_gx_frame.png):
+ * - Header: Guest Name + metallic blue GX emblem + HP value (between BASIC pill and Dragon orb)
+ * - Primary attack row above the glossy GX bar (with original Water, Psychic, Psychic, Colorless energies)
+ * - GX attack title inside the frame's glossy blue GX bar + blue-outlined description below
+ * - Bottom-left Illus. / sequence number / copyright footer
+ * Only used when template.id === 'tag_team_gx'; existing layouts are untouched.
+ */
+function drawTagTeamGxOverlay(
+  ctx: CanvasRenderingContext2D,
+  cardState: CardState,
+  template: CardTemplateConfig,
+  width: number,
+  _height: number
+) {
+  if (template.hideTextOverlay) return;
+
+  // 1. HEADER: CARD TITLE + GX EMBLEM + HP (between BASIC pill on left and Dragon orb on right)
+  ctx.save();
+  const headerBaselineY = 74;
+  const rawHp = (cardState.hp || template.defaultHp || '250').replace(/[^0-9]/g, '') || '250';
+  const hpRightX = width - 102; // sits cleanly to the left of the frame's Dragon energy orb
+
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = `800 50px ${CARD_NUM_FONT_STACK}`;
+  drawOutlinedText(ctx, rawHp, hpRightX, headerBaselineY, '#111827', '#ffffff', 7);
+  const hpWidth = ctx.measureText(rawHp).width;
+
+  ctx.font = `800 20px ${CARD_NUM_FONT_STACK}`;
+  drawOutlinedText(ctx, 'HP', hpRightX - hpWidth - 4, headerBaselineY, '#111827', '#ffffff', 5);
+  const hpLabelWidth = ctx.measureText('HP').width;
+
+  const guestName = cardState.guestName.trim() || 'Wedding Celebration';
+  const nameStartX = 138; // sits cleanly to the right of the frame's BASIC pill
+  const gxBadgeWidth = 108;
+  const maxNameWidth = Math.max(120, hpRightX - hpWidth - hpLabelWidth - nameStartX - gxBadgeWidth - 14);
+
+  const nameFontSize = calculateFitFontSize(
+    guestName,
+    maxNameWidth,
+    38,
+    18,
+    (size) => {
+      ctx.font = `700 ${size}px ${CARD_FONT_STACK}`;
+      return ctx.measureText(guestName).width;
+    }
+  );
+  ctx.font = `700 ${nameFontSize}px ${CARD_FONT_STACK}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  drawOutlinedText(ctx, guestName, nameStartX, headerBaselineY, '#111827', '#ffffff', 7);
+  const measuredNameW = Math.min(maxNameWidth, ctx.measureText(guestName).width);
+
+  // Official Metallic Blue-White-Silver GX Logo immediately to the right of the name
+  const gxBlueImg = getCachedTemplateImage('/templates/gx_logo_blue.png?v=1');
+  const gxX = nameStartX + measuredNameW + 6;
+  if (isImageReady(gxBlueImg)) {
+    const gxH = 44;
+    const gxW = (gxH * gxBlueImg.naturalWidth) / gxBlueImg.naturalHeight;
+    ctx.drawImage(gxBlueImg, gxX, headerBaselineY - gxH + 8, gxW, gxH);
+  }
+  ctx.restore();
+
+  // 2. PRIMARY ATTACK ROW (original Latias & Latios GX energies: Water, Psychic, Psychic, Colorless)
+  const attackIndex = Math.min(
+    Math.max(0, cardState.selectedAttackIndex || 0),
+    Math.max(0, template.presetAttacks.length - 1)
+  );
+  const primaryAttack = template.presetAttacks[attackIndex];
+  const secondaryAttack =
+    template.presetAttacks[(attackIndex + 1) % Math.max(1, template.presetAttacks.length)];
+
+  if (primaryAttack) {
+    ctx.save();
+    const atkY = 636;
+    const originalEnergies: Array<'water' | 'psychic' | 'colorless'> = [
+      'water',
+      'psychic',
+      'psychic',
+      'colorless'
+    ];
+    let eX = 58;
+    originalEnergies.forEach((eType) => {
+      drawPokemonTcgEnergyIcon(ctx, eType, eX, atkY - 10, 15);
+      eX += 34;
+    });
+
+    const atkNameX = eX + 10;
+    const damageText = (cardState.customAttackDamage || primaryAttack.damage || '240').trim();
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = `800 42px ${CARD_NUM_FONT_STACK}`;
+    drawOutlinedText(ctx, damageText, width - 46, atkY, '#ffffff', '#0f172a', 6);
+    const dmgW = ctx.measureText(damageText).width;
+
+    const maxAtkNameW = Math.max(120, width - 46 - dmgW - atkNameX - 14);
+    const atkNameSize = calculateFitFontSize(primaryAttack.name, maxAtkNameW, 32, 20, (s) => {
+      ctx.font = `700 ${s}px ${CARD_FONT_STACK}`;
+      return ctx.measureText(primaryAttack.name).width;
+    });
+    ctx.textAlign = 'left';
+    ctx.font = `700 ${atkNameSize}px ${CARD_FONT_STACK}`;
+    drawOutlinedText(ctx, primaryAttack.name, atkNameX, atkY, '#ffffff', '#0f172a', 6);
+
+    const desc1 =
+      (cardState.customAttackDescription !== undefined
+        ? cardState.customAttackDescription
+        : primaryAttack.description) || '';
+    ctx.font = `600 19px ${CARD_FONT_STACK}`;
+    const desc1Lines = wrapText(ctx, desc1, width - 92).slice(0, 2);
+    desc1Lines.forEach((line, idx) => {
+      drawOutlinedText(ctx, line, 46, atkY + 28 + idx * 22, '#ffffff', '#0f172a', 4.5);
+    });
+    ctx.restore();
+  }
+
+  // 3. GX ATTACK TITLE (inside the frame's real glossy blue bar at y=702..761) & BLUE-OUTLINED DESCRIPTION
+  ctx.save();
+  const gxBarCenterY = 732;
+  const gxAttackBase = secondaryAttack ? secondaryAttack.name : 'Forever Vow';
+  const gxWhiteImg = getCachedTemplateImage('/templates/gx_logo_white.png?v=1');
+  const gxLogoH = 26;
+  const gxLogoW = isImageReady(gxWhiteImg)
+    ? (gxLogoH * gxWhiteImg.naturalWidth) / gxWhiteImg.naturalHeight
+    : 74;
+  const gxLogoGap = 8;
+
+  const gxTitleSize = calculateFitFontSize(gxAttackBase, width - 260 - gxLogoW, 32, 18, (s) => {
+    ctx.font = `italic 700 ${s}px ${CARD_FONT_STACK}`;
+    return ctx.measureText(gxAttackBase).width;
+  });
+  ctx.font = `italic 700 ${gxTitleSize}px ${CARD_FONT_STACK}`;
+  const baseTextW = ctx.measureText(gxAttackBase).width;
+  const totalGxTitleW = baseTextW + gxLogoGap + gxLogoW;
+  const gxTitleStartX = width / 2 + 24 - totalGxTitleW / 2;
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  drawOutlinedText(ctx, gxAttackBase, gxTitleStartX, gxBarCenterY, '#ffffff', '#020617', 4);
+  if (isImageReady(gxWhiteImg)) {
+    ctx.drawImage(gxWhiteImg, gxTitleStartX + baseTextW + gxLogoGap, gxBarCenterY - gxLogoH / 2 - 1, gxLogoW, gxLogoH);
+  }
+
+  const gxDescText = secondaryAttack
+    ? `${secondaryAttack.description} (You can't use more than 1 GX attack in a game.)`
+    : "Attach 5 joyful memories from today to your TAG TEAM in any way you like. (You can't use more than 1 GX attack in a game.)";
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = `600 18px ${CARD_FONT_STACK}`;
+  const gxLines = wrapText(ctx, gxDescText, width - 92).slice(0, 4);
+  gxLines.forEach((line, idx) => {
+    drawOutlinedText(ctx, line, 46, 786 + idx * 22, '#ffffff', '#075985', 4.5);
+  });
+  ctx.restore();
+
+  // 4. BOTTOM-LEFT FOOTER (below the frame's weakness bar, left of the frame's TAG TEAM rule box)
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+
+  const illusText = (cardState.illusLine ?? 'Illus. PokéBooth').trim() || 'Illus. PokéBooth';
+  ctx.font = `italic 600 14.5px ${CARD_FONT_STACK}`;
+  drawOutlinedText(ctx, illusText, 44, 948, '#ffffff', '#0f172a', 3.5);
+
+  const numText = `${(cardState.sequenceNumber || '001/150').trim()} ★`;
+  ctx.font = `700 16.5px ${CARD_FONT_STACK}`;
+  drawOutlinedText(ctx, numText, 44, 974, '#ffffff', '#0f172a', 4);
+
+  const coupleText = cardState.coupleNames?.trim() || 'PokéBooth';
+  const dateText = (cardState.footerDate?.trim() || cardState.weddingDate?.trim() || '');
+  const copyLine = `©${new Date().getFullYear()} ${coupleText}${dateText ? ` · ${dateText}` : ''}`;
+  ctx.font = `600 11.5px ${CARD_FONT_STACK}`;
+  drawOutlinedText(ctx, copyLine, 44, 995, '#ffffff', '#0f172a', 3);
+  ctx.restore();
+}
+
 /**
  * Main function: Renders the complete 744 x 1040 px (63 x 88 mm @ 300 DPI) card
  */
@@ -550,6 +772,10 @@ export function renderCardToCanvas(
     supporterBody.addColorStop(1, '#cbd5e1');
     ctx.fillStyle = supporterBody;
     ctx.fill();
+  } else if (template.id === 'tag_team_gx') {
+    // Clean dark base behind the full-art photo window; metallic & yellow TAG TEAM border is drawn over the photo
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, width, height);
   } else {
     // Custom Template Layout Background
     if (template.hideDefaultFrame && template.overlayImageUrl) {
@@ -821,7 +1047,9 @@ export function renderCardToCanvas(
   // -------------------------------------------------------------
   // LAYER 4-7: HEADER, STATS, ATTACKS, AND FOOTER (OVERLAYS)
   // -------------------------------------------------------------
-  if (!template.hideTextOverlay && usesTrainerText(template)) {
+  if (template.id === 'tag_team_gx') {
+    drawTagTeamGxOverlay(ctx, cardState, template, width, height);
+  } else if (!template.hideTextOverlay && usesTrainerText(template)) {
     drawTrainerText(ctx, cardState, template, width, height);
   } else if (!template.hideTextOverlay) {
     const hb = template.headerBox;

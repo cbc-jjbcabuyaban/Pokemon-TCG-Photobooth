@@ -12,6 +12,10 @@ export type DisplaySyncMessageType =
   | 'FLASH'
   | 'CARD_COMPLETED'
   | 'GUEST_TRIGGER_SNAP'
+  | 'GUEST_SELECT_TEMPLATE'
+  | 'GUEST_UPDATE_CARD'
+  | 'GUEST_RETAKE_PHOTO'
+  | 'GUEST_KEEP_PHOTO'
   | 'CAPTURE_FROM_GUEST'
   | 'GUEST_PHOTO_CAPTURED'
   | 'PING'
@@ -31,7 +35,10 @@ export interface DisplaySyncMessage {
   timestamp: number;
   payload?: {
     cardState?: CardState;
+    cardPatch?: Partial<Pick<CardState, 'guestName' | 'selectedAttackIndex' | 'customAttackDescription'>>;
     template?: CardTemplateConfig;
+    templateId?: string;
+    templates?: CardTemplateConfig[];
     photoUrl?: string | null;
     filename?: string | null;
     countdownSeconds?: number | null;

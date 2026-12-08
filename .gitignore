@@ -13,3 +13,5 @@ incoming_photos/*
 rendered_cards/*
 # Uploaded logos and custom layouts saved by the server at runtime (not public/templates)
 /templates/
+/certs/
+wifi_config.json

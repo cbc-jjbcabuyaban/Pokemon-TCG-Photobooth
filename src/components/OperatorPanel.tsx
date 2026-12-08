@@ -516,6 +516,24 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
                   })}
                 </div>
               )}
+              {templates.length > 1 && (
+                <label className="flex items-center justify-between gap-3 pt-2 border-t border-zinc-800/70 cursor-pointer select-none">
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-medium text-zinc-200 block">
+                      Guest Booster Pack Pull
+                    </span>
+                    <span className="text-[11px] text-zinc-500 block">
+                      Let guests rip a mystery pack on the 2nd screen for a random layout
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={cardState.enablePackOpening !== false}
+                    onChange={(e) => onUpdateState({ enablePackOpening: e.target.checked })}
+                    className="accent-amber-400 w-4 h-4 shrink-0 cursor-pointer"
+                  />
+                </label>
+              )}
             </div>
           </>
         ) : (

@@ -546,6 +546,108 @@
         "width": 250,
         "maxHeight": 105
       }
+    },
+    {
+      "id": "tag_team_gx",
+      "name": "TAG TEAM GX",
+      "subtitle": "Full-art TAG TEAM GX frame with yellow corner trims and GX attack banner",
+      "themeColor": "#eab308",
+      "borderColor": "#cbd5e1",
+      "energyType": "celebrate",
+      "defaultStage": "BASIC",
+      "defaultHp": "250",
+      "headerBox": {
+        "x": 140,
+        "y": 30,
+        "width": 560,
+        "height": 54
+      },
+      "stageBox": {
+        "x": 24,
+        "y": 34,
+        "width": 224,
+        "height": 84
+      },
+      "artWindow": {
+        "x": 26,
+        "y": 26,
+        "width": 692,
+        "height": 988,
+        "borderRadius": 12
+      },
+      "attacksBox": {
+        "x": 34,
+        "y": 610,
+        "width": 676,
+        "height": 260
+      },
+      "footerBox": {
+        "x": 42,
+        "y": 934,
+        "width": 280,
+        "height": 74
+      },
+      "presetAttacks": [
+        {
+          "name": "Buster Purge",
+          "energyCost": [
+            "colorless",
+            "colorless",
+            "colorless",
+            "colorless"
+          ],
+          "damage": "240",
+          "description": "Discard 3 Energy from this Pokémon."
+        },
+        {
+          "name": "Forever Vow",
+          "energyCost": [
+            "colorless"
+          ],
+          "damage": "",
+          "description": "Attach 5 joyful memories from today to your TAG TEAM in any way you like. If you raised a toast with the couple (in addition to this attack's cost), prevent all worries during your lifelong adventure together."
+        },
+        {
+          "name": "First Dance",
+          "energyCost": [
+            "love",
+            "fairy",
+            "colorless"
+          ],
+          "damage": "220",
+          "description": "Dim the ballroom lights and queue the couple's favorite song. Heal all fatigue from every guest in the room."
+        },
+        {
+          "name": "Sparkler Finale",
+          "energyCost": [
+            "celebrate",
+            "celebrate",
+            "colorless"
+          ],
+          "damage": "260",
+          "description": "Light up golden sparklers as the newlyweds make their grand exit. Every guest draws 2 unforgettable memories."
+        },
+        {
+          "name": "Vow Promise",
+          "energyCost": [
+            "love",
+            "love",
+            "fairy"
+          ],
+          "damage": "250",
+          "description": "Both partners say \"I do.\" Search your deck for forever and put it directly into your hand."
+        }
+      ],
+      "flavorText": "When your TAG TEAM is Knocked Out, your opponent takes 3 Prize cards.",
+      "foilEffect": "holofoil",
+      "overlayImageUrl": "/templates/tag_team_gx_frame.png?v=1",
+      "hideDefaultFrame": true,
+      "logoAnchor": {
+        "cx": 560,
+        "cy": 470,
+        "width": 260,
+        "maxHeight": 110
+      }
     }
   ]
 }

@@ -114,6 +114,7 @@ export interface CardState {
   cameraDeviceId: string | null;
   partnerPokemonId?: number; // Official Pokédex ID for guest's partner Pokémon
   chromaKey?: ChromaKeyConfig;
+  enablePackOpening?: boolean; // Allow guests to open a mystery booster pack for a random card layout on the 2nd screen
 }
 
 export interface RenderedCardRecord {

@@ -449,11 +449,222 @@ input[type="range"]::-webkit-slider-thumb:hover {
   will-change: transform, opacity;
 }
 
+/* Leafeon & Mimikyu Flirt Animations */
+@keyframes spriteTrot {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes flirtNuzzleLeft {
+  0%, 100% {
+    transform: translate(0px, 0px) rotate(0deg);
+  }
+  25% {
+    transform: translate(5px, -6px) rotate(4deg);
+  }
+  50% {
+    transform: translate(2px, 0px) rotate(1deg);
+  }
+  75% {
+    transform: translate(6px, -4px) rotate(3deg);
+  }
+}
+
+@keyframes flirtNuzzleRight {
+  0%, 100% {
+    transform: translate(0px, 0px) rotate(0deg);
+  }
+  25% {
+    transform: translate(-5px, -4px) rotate(-4deg);
+  }
+  50% {
+    transform: translate(-2px, 0px) rotate(-1deg);
+  }
+  75% {
+    transform: translate(-6px, -7px) rotate(-3deg);
+  }
+}
+
+@keyframes flirtHeartFloat {
+  0% {
+    transform: translateY(8px) scale(0.5);
+    opacity: 0;
+  }
+  20% {
+    transform: translateY(-4px) scale(1.12);
+    opacity: 1;
+  }
+  75% {
+    transform: translateY(-28px) scale(1);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(-42px) scale(0.75);
+    opacity: 0;
+  }
+}
+
+.animate-sprite-trot {
+  animation: spriteTrot 0.36s ease-in-out infinite;
+}
+
+.animate-flirt-nuzzle-left {
+  animation: flirtNuzzleLeft 1.6s ease-in-out infinite;
+}
+
+.animate-flirt-nuzzle-right {
+  animation: flirtNuzzleRight 1.6s ease-in-out infinite 0.25s;
+}
+
+.animate-flirt-heart-main {
+  animation: flirtHeartFloat 1.8s ease-out infinite;
+}
+
+.animate-flirt-heart-left {
+  animation: flirtHeartFloat 2.1s ease-out infinite 0.55s;
+}
+
+.animate-flirt-heart-right {
+  animation: flirtHeartFloat 2.0s ease-out infinite 1.05s;
+}
+
+/* Booster Pack Opening Animations (Pokémon TCG Pocket-inspired) */
+@keyframes packFloat {
+  0%, 100% {
+    transform: translateY(0px) rotate(-1deg);
+  }
+  50% {
+    transform: translateY(-9px) rotate(1deg);
+  }
+}
+
+@keyframes packTopFlyOff {
+  0% {
+    transform: translate(0px, 0px) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(140px, -130px) rotate(28deg) scale(0.92);
+    opacity: 0;
+  }
+}
+
+@keyframes packBodyDrop {
+  0% {
+    transform: translateY(0px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(150px) scale(0.9);
+    opacity: 0;
+  }
+}
+
+@keyframes packGodRays {
+  0% {
+    transform: rotate(0deg) scale(0.4);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: rotate(75deg) scale(1.35);
+    opacity: 0;
+  }
+}
+
+@keyframes packShockwave {
+  0% {
+    transform: scale(0.25);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+@keyframes packCardRise {
+  0% {
+    transform: translateY(72px) scale(0.68) rotateY(16deg);
+    opacity: 0;
+  }
+  55% {
+    transform: translateY(-10px) scale(1.05) rotateY(-4deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0px) scale(1) rotateY(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes swipeGuidePulse {
+  0% {
+    transform: translateX(-8px);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translateX(8px);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(-8px);
+    opacity: 0.45;
+  }
+}
+
+.animate-pack-float {
+  animation: packFloat 3s ease-in-out infinite;
+}
+
+.animate-pack-top-fly {
+  animation: packTopFlyOff 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-pack-body-drop {
+  animation: packBodyDrop 0.65s cubic-bezier(0.55, 0, 1, 0.45) 0.12s forwards;
+}
+
+.animate-pack-god-rays {
+  animation: packGodRays 0.95s ease-out forwards;
+}
+
+.animate-pack-shockwave {
+  animation: packShockwave 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-pack-card-rise {
+  animation: packCardRise 0.78s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-swipe-guide {
+  animation: swipeGuidePulse 1.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-countdown-tick,
   .animate-countdown-one,
   .animate-countdown-zero,
-  .animate-countdown-shockwave {
+  .animate-countdown-shockwave,
+  .animate-sprite-trot,
+  .animate-flirt-nuzzle-left,
+  .animate-flirt-nuzzle-right,
+  .animate-flirt-heart-main,
+  .animate-flirt-heart-left,
+  .animate-flirt-heart-right,
+  .animate-pack-float,
+  .animate-pack-top-fly,
+  .animate-pack-body-drop,
+  .animate-pack-god-rays,
+  .animate-pack-shockwave,
+  .animate-pack-card-rise,
+  .animate-swipe-guide {
     animation: none;
   }
 }

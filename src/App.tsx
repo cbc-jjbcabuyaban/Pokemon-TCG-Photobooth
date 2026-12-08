@@ -22,6 +22,7 @@ import { ChromaKeyControls } from './components/ChromaKeyControls';
 import { DEFAULT_CHROMA_KEY_CONFIG } from './config/virtualBackgrounds';
 import { createCompositedSnapshot, removeBackgroundFromStaticImage } from './utils/chromaKeyEngine';
 import { broadcastDisplayMessage, subscribeDisplaySync } from './utils/displaySync';
+import { CameraMirror } from './utils/cameraMirror';
 import { openSeparateGuestWindow } from './utils/windowUtils';
 
 const builtInTemplates = templateConfigData.templates as CardTemplateConfig[];
@@ -149,7 +150,8 @@ export default function App() {
     countdownSeconds: null,
     isFlashing: false,
     cameraDeviceId: null,
-    chromaKey: DEFAULT_CHROMA_KEY_CONFIG
+    chromaKey: DEFAULT_CHROMA_KEY_CONFIG,
+    enablePackOpening: (typeof window !== 'undefined' ? localStorage.getItem('pokebooth_enable_pack_opening') : null) !== 'false'
   });
 
   const [photoImage, setPhotoImage] = useState<HTMLImageElement | null>(null);
@@ -176,9 +178,12 @@ export default function App() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const simCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const operatorMirrorRef = useRef<CameraMirror | null>(null);
   const renderCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const countdownTimerRef = useRef<any>(null);
   const countdownZeroTimeoutRef = useRef<any>(null);
+  // Filenames the guest explicitly discarded via Retake so hotfolder polling never reloads them
+  const dismissedPhotoFilenamesRef = useRef<Set<string>>(new Set());
 
   const currentTemplate = availableTemplates.find((t) => t.id === cardState.templateId) || availableTemplates[0];
 
@@ -231,7 +236,10 @@ export default function App() {
         const data = await res.json();
         setTotalPhotosCount(data.totalCount || 0);
         if (data.latest && data.latest.url && isFromThisSession(data.latest) && autoLoad && !cardState.isLiveViewActive) {
-          if (data.latest.filename !== cardState.photoFilename) {
+          if (
+            data.latest.filename !== cardState.photoFilename &&
+            !dismissedPhotoFilenamesRef.current.has(data.latest.filename)
+          ) {
             loadImage(data.latest.url, data.latest.filename);
           }
         }
@@ -266,7 +274,14 @@ export default function App() {
       eventSource.onmessage = (event) => {
         try {
           const photo = JSON.parse(event.data);
-          if (photo && photo.url && isFromThisSession(photo) && autoLoad && !cardState.isLiveViewActive) {
+          if (
+            photo &&
+            photo.url &&
+            isFromThisSession(photo) &&
+            autoLoad &&
+            !cardState.isLiveViewActive &&
+            !dismissedPhotoFilenamesRef.current.has(photo.filename)
+          ) {
             loadImage(photo.url, photo.filename);
             fetchRecentCards();
           }
@@ -497,6 +512,9 @@ export default function App() {
       if (partial.eventLogoOffsetY !== undefined) {
         localStorage.setItem('pokebooth_event_logo_y', String(partial.eventLogoOffsetY));
       }
+      if (partial.enablePackOpening !== undefined) {
+        localStorage.setItem('pokebooth_enable_pack_opening', String(partial.enablePackOpening));
+      }
     } catch {}
     setCardState((prev) => ({ ...prev, ...partial }));
   }, []);
@@ -663,6 +681,7 @@ export default function App() {
 
   // Stop camera stream
   const stopLiveView = useCallback(() => {
+    operatorMirrorRef.current?.setCamera(null, 'front');
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       mediaStreamRef.current = null;
@@ -697,6 +716,7 @@ export default function App() {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
+      operatorMirrorRef.current?.setCamera(stream, 'front');
       setIsUsingSimulatedStream(false);
       handleUpdateState({ isLiveViewActive: true });
       updateDeviceList();
@@ -1149,9 +1169,10 @@ export default function App() {
     broadcastDisplayMessage('SYNC_STATE', {
       cardState,
       template: currentTemplate,
+      templates: availableTemplates,
       photoUrl: cardState.photoUrl
     });
-  }, [cardState, currentTemplate]);
+  }, [cardState, currentTemplate, availableTemplates]);
 
   // ---- Event logo -------------------------------------------------------------
   // The logo image is kept in this browser (localStorage) and re-uploaded to the server
@@ -1199,14 +1220,67 @@ export default function App() {
     handleUpdateState({ eventLogoUrl: null });
   }, [handleUpdateState]);
 
+  const handleClearPhoto = useCallback(() => {
+    setPhotoImage(null);
+    setCardState((prev) => {
+      if (prev.photoFilename) {
+        dismissedPhotoFilenamesRef.current.add(prev.photoFilename);
+      }
+      return {
+        ...prev,
+        photoUrl: null,
+        photoFilename: null,
+        photoTransform: { zoom: 1.0, panX: 0, panY: 0, rotation: 0 }
+      };
+    });
+  }, []);
+
   // Latest values for the sync listener below, so it can stay subscribed once
   // instead of reconnecting on every state change.
-  const syncRefs = useRef({ cardState, currentTemplate, handleStartCountdown, loadImage });
-  syncRefs.current = { cardState, currentTemplate, handleStartCountdown, loadImage };
+  const syncRefs = useRef({
+    cardState,
+    currentTemplate,
+    availableTemplates,
+    handleStartCountdown,
+    captureLiveFrame,
+    handleSelectTemplate,
+    handleUpdateState,
+    handleClearPhoto,
+    handleSaveCard,
+    loadImage
+  });
+  syncRefs.current = {
+    cardState,
+    currentTemplate,
+    availableTemplates,
+    handleStartCountdown,
+    captureLiveFrame,
+    handleSelectTemplate,
+    handleUpdateState,
+    handleClearPhoto,
+    handleSaveCard,
+    loadImage
+  };
 
-  // Subscribe once to messages from the guest screen (PING, GUEST_TRIGGER_SNAP, GUEST_PHOTO_CAPTURED)
+  // Stream operator Live View camera (Mac webcam / DSLR) to any mirror 2nd screen (?camera=off)
+  useEffect(() => {
+    const mirror = new CameraMirror({
+      onRemoteStream: () => {},
+      onBackupFrame: () => {},
+      onStatus: () => {},
+      getLocalVideo: () => videoRef.current
+    });
+    operatorMirrorRef.current = mirror;
+    return () => {
+      mirror.dispose();
+      operatorMirrorRef.current = null;
+    };
+  }, []);
+
+  // Subscribe once to messages from the guest screen
   useEffect(() => {
     const unsubscribe = subscribeDisplaySync((msg) => {
+      if (operatorMirrorRef.current?.handleMessage(msg)) return;
       const r = syncRefs.current;
       if (msg.type === 'PING') {
         // A guest screen just opened: answer and send the current card straight away
@@ -1215,12 +1289,27 @@ export default function App() {
         broadcastDisplayMessage('SYNC_STATE', {
           cardState: r.cardState,
           template: r.currentTemplate,
+          templates: r.availableTemplates,
           photoUrl: r.cardState.photoUrl
         });
       } else if (msg.type === 'PONG') {
         setIsGuestScreenConnected(true);
       } else if (msg.type === 'GUEST_TRIGGER_SNAP') {
-        r.handleStartCountdown(3);
+        const secs = msg.payload?.countdownSeconds;
+        if (secs === 0) {
+          r.captureLiveFrame();
+        } else {
+          r.handleStartCountdown(typeof secs === 'number' && secs > 0 ? secs : 3);
+        }
+      } else if (msg.type === 'GUEST_SELECT_TEMPLATE') {
+        const targetId = msg.payload?.templateId || msg.payload?.template?.id;
+        if (targetId) r.handleSelectTemplate(targetId);
+      } else if (msg.type === 'GUEST_UPDATE_CARD' && msg.payload?.cardPatch) {
+        r.handleUpdateState(msg.payload.cardPatch);
+      } else if (msg.type === 'GUEST_RETAKE_PHOTO') {
+        r.handleClearPhoto();
+      } else if (msg.type === 'GUEST_KEEP_PHOTO') {
+        r.handleSaveCard();
       } else if (msg.type === 'GUEST_PHOTO_CAPTURED' && msg.payload?.photoUrl) {
         r.loadImage(msg.payload.photoUrl, msg.payload.filename || undefined);
       }
@@ -1253,13 +1342,13 @@ export default function App() {
       onDrop={handleDrop}
       className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-amber-500 selection:text-black operator-ui"
     >
-      {/* Offscreen live view video (not display:none so hardware video decoding stays active) */}
+      {/* Live view video (kept in-viewport at tiny opacity so Safari decodes frames) */}
       <video
         ref={videoRef}
         autoPlay
         playsInline
         muted
-        className="fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none"
+        className="fixed left-0 top-0 w-[2px] h-[2px] opacity-[0.001] pointer-events-none"
       />
       <canvas
         ref={simCanvasRef}
