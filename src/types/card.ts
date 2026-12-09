@@ -3,7 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type TemplateId = 'classic' | 'trainer' | 'gx_rare' | 'supporter' | 'vintage' | string;
+export type TemplateId = 'classic' | 'trainer' | 'gx_rare' | 'supporter' | 'vintage' | 'tag_team_gx' | 'basic_sv' | string;
+
+export type PokemonEnergyType =
+  | 'grass'
+  | 'fire'
+  | 'water'
+  | 'lightning'
+  | 'psychic'
+  | 'fighting'
+  | 'darkness'
+  | 'metal'
+  | 'colorless';
 
 export interface BoundingBox {
   x: number;
@@ -115,6 +126,7 @@ export interface CardState {
   partnerPokemonId?: number; // Official Pokédex ID for guest's partner Pokémon
   chromaKey?: ChromaKeyConfig;
   enablePackOpening?: boolean; // Allow guests to open a mystery booster pack for a random card layout on the 2nd screen
+  pokemonEnergyType?: PokemonEnergyType; // Selectable Energy Type & card hue for the Basic Pokémon (basic_sv) layout
 }
 
 export interface RenderedCardRecord {

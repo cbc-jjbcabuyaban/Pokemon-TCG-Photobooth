@@ -35,7 +35,7 @@ export interface DisplaySyncMessage {
   timestamp: number;
   payload?: {
     cardState?: CardState;
-    cardPatch?: Partial<Pick<CardState, 'guestName' | 'selectedAttackIndex' | 'customAttackDescription'>>;
+    cardPatch?: Partial<Pick<CardState, 'guestName' | 'selectedAttackIndex' | 'customAttackDescription' | 'pokemonEnergyType'>>;
     template?: CardTemplateConfig;
     templateId?: string;
     templates?: CardTemplateConfig[];

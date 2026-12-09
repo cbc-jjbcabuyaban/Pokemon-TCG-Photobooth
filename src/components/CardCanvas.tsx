@@ -5,7 +5,13 @@
 
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { CardState, CardTemplateConfig } from '../types/card';
-import { renderCardToCanvas, getCachedTemplateImage, getTemplateOverlayUrl, CARD_PLACEHOLDER_URL } from '../utils/canvasRenderer';
+import {
+  renderCardToCanvas,
+  getCachedTemplateImage,
+  getTemplateOverlayUrl,
+  CARD_PLACEHOLDER_URL,
+  BASIC_SV_ENERGY_PROFILES
+} from '../utils/canvasRenderer';
 import { CARD_WIDTH_PX, CARD_HEIGHT_PX, CARD_CORNER_RADIUS_CSS } from '../utils/cardLogic';
 
 interface CardCanvasProps {
@@ -37,22 +43,40 @@ export const CardCanvas: React.FC<CardCanvasProps> = ({
       if (active) setTemplateAssetCounter((c) => c + 1);
     };
 
+    const preload = (url?: string) => {
+      if (!url) return;
+      const img = getCachedTemplateImage(url, onLoaded);
+      if (img && img.complete) setTemplateAssetCounter((c) => c + 1);
+    };
+
     const overlayUrl = getTemplateOverlayUrl(template);
-    if (overlayUrl) {
-      const img = getCachedTemplateImage(overlayUrl, onLoaded);
-      if (img && img.complete) setTemplateAssetCounter((c) => c + 1);
-    }
-    if (template.backgroundImageUrl) {
-      const img = getCachedTemplateImage(template.backgroundImageUrl, onLoaded);
-      if (img && img.complete) setTemplateAssetCounter((c) => c + 1);
-    }
+    preload(overlayUrl);
+    preload(template.backgroundImageUrl);
     // Default card art shown until a photo is taken
-    const placeholder = getCachedTemplateImage(CARD_PLACEHOLDER_URL, onLoaded);
-    if (placeholder && placeholder.complete) setTemplateAssetCounter((c) => c + 1);
+    preload(CARD_PLACEHOLDER_URL);
+
+    // Preload dynamic frame & official energy / GX assets so the main screen updates immediately
+    if (template.id === 'basic_sv') {
+      const energy = cardState.pokemonEnergyType && cardState.pokemonEnergyType in BASIC_SV_ENERGY_PROFILES
+        ? cardState.pokemonEnergyType
+        : 'grass';
+      const profile = BASIC_SV_ENERGY_PROFILES[energy];
+      preload(profile.frameUrl);
+      preload(`/templates/energies/${energy}.png?v=1`);
+      preload(`/templates/energies/${profile.weakness}.png?v=1`);
+      preload('/templates/energies/colorless.png?v=1');
+    } else if (template.id === 'tag_team_gx') {
+      preload('/templates/gx_logo_blue.png?v=1');
+      preload('/templates/gx_logo_white.png?v=1');
+      preload('/templates/energies/water.png?v=1');
+      preload('/templates/energies/psychic.png?v=1');
+      preload('/templates/energies/colorless.png?v=1');
+    }
+
     return () => {
       active = false;
     };
-  }, [template.id, template.overlayImageUrl, template.backgroundImageUrl]);
+  }, [template.id, template.overlayImageUrl, template.backgroundImageUrl, cardState.pokemonEnergyType]);
 
   // Redraw once the event logo image has loaded
   useEffect(() => {

@@ -5,8 +5,8 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import templateConfigData from '../config/templates.json';
-import { CardState, CardTemplateConfig, RenderedCardRecord } from '../types/card';
-import { renderCardToCanvas } from '../utils/canvasRenderer';
+import { CardState, CardTemplateConfig, PokemonEnergyType, RenderedCardRecord } from '../types/card';
+import { renderCardToCanvas, BASIC_SV_ENERGY_PROFILES } from '../utils/canvasRenderer';
 import { CARD_WIDTH_PX, CARD_HEIGHT_PX, CARD_CORNER_RADIUS_CSS } from '../utils/cardLogic';
 import { subscribeDisplaySync, broadcastDisplayMessage } from '../utils/displaySync';
 import { CameraMirror, MirrorStatus } from '../utils/cameraMirror';
@@ -14,7 +14,6 @@ import { PokemonEnvironmentBackground } from './PokemonEnvironment';
 import { PokemonArenaBackground } from './PokemonArenaBackground';
 import { SkyMeadowBackground } from './SkyMeadowBackground';
 import { DynamicWeatherSystem, WeatherMode } from './DynamicWeatherSystem';
-import { LeafeonMimikyuFlirt } from './LeafeonMimikyuFlirt';
 import { BoosterPackModal } from './BoosterPackModal';
 import { VIRTUAL_BACKGROUNDS } from '../config/virtualBackgrounds';
 import { createCompositedSnapshot } from '../utils/chromaKeyEngine';
@@ -1108,7 +1107,11 @@ export const GuestDisplayScreen: React.FC = () => {
   );
 
   const handleGuestUpdateCard = useCallback(
-    (patch: Partial<Pick<CardState, 'guestName' | 'selectedAttackIndex' | 'customAttackDescription'>>) => {
+    (
+      patch: Partial<
+        Pick<CardState, 'guestName' | 'selectedAttackIndex' | 'customAttackDescription' | 'pokemonEnergyType'>
+      >
+    ) => {
       setCardState((prev) => {
         const next = { ...prev, ...patch };
         cardStateRef.current = next;
@@ -1307,9 +1310,6 @@ export const GuestDisplayScreen: React.FC = () => {
       ) : (
         <PokemonArenaBackground themeColor={currentTemplate.themeColor || '#ffcb05'} />
       )}
-
-      {/* Leafeon & Mimikyu flirting on the left or right side, clear of the card */}
-      <LeafeonMimikyuFlirt cardWidth={cardDisplaySize.width} />
 
       {/* TOP FLOATING BROADCAST HUD BAR */}
       <header
@@ -1731,15 +1731,6 @@ export const GuestDisplayScreen: React.FC = () => {
               />
             </div>
           </div>
-
-          {/* Mirror screen: connection state to the camera screen */}
-          {cameraMode === 'off' && mirrorStatus !== 'live' && (
-            <div className="absolute top-3 left-3 z-30 max-w-[75%] px-2.5 py-1.5 rounded-lg bg-slate-950/85 border border-white/20 text-[9px] sm:text-[10px] text-white leading-relaxed pointer-events-none">
-              {mirrorStatus === 'backup'
-                ? 'Backup preview via the server (slower). This Wi-Fi blocks a direct link to the camera screen.'
-                : 'Looking for the camera screen… open /display with its camera on.'}
-            </div>
-          )}
 
           {/* Camera problem / missed capture: only shown during the photo step (never covers card selection) */}
           {(wizardStep === 'capture' || wizardStep === 'off') && (cameraStatus.state === 'error' || captureNotice) && (
@@ -2272,6 +2263,47 @@ export const GuestDisplayScreen: React.FC = () => {
                 )}
               </div>
             </div>
+
+            {/* Energy Type & Card Color Picker (only shown for Basic Pokémon layout) */}
+            {currentTemplate.id === 'basic_sv' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-zinc-300">Pick Energy &amp; Card Color</span>
+                  <span className="text-amber-300 uppercase">
+                    {BASIC_SV_ENERGY_PROFILES[cardState.pokemonEnergyType || 'grass'].label}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(Object.keys(BASIC_SV_ENERGY_PROFILES) as PokemonEnergyType[]).map((eKey) => {
+                    const info = BASIC_SV_ENERGY_PROFILES[eKey];
+                    const active = (cardState.pokemonEnergyType || 'grass') === eKey;
+                    return (
+                      <button
+                        key={eKey}
+                        type="button"
+                        onClick={() => {
+                          handleGuestUpdateCard({ pokemonEnergyType: eKey });
+                          if (soundEnabled) playTone(740, 0.06);
+                        }}
+                        title={info.label}
+                        className={`flex items-center justify-center gap-2 py-2 px-2.5 rounded-xl border-2 transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-amber-400/20 border-[#ffcb05] text-white'
+                            : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300'
+                        }`}
+                      >
+                        <img
+                          src={`/templates/energies/${eKey}.png?v=1`}
+                          alt={info.label}
+                          className="w-6 h-6 object-contain shrink-0"
+                        />
+                        <span className="text-[9px] uppercase">{info.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Preset Card Quotes */}
             {currentTemplate.presetAttacks.length > 0 && (

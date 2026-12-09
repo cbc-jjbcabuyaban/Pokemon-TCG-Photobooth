@@ -4,7 +4,8 @@
  */
 
 import React, { useRef, useEffect, useState } from 'react';
-import { CardState, CardTemplateConfig, TemplateId } from '../types/card';
+import { CardState, CardTemplateConfig, PokemonEnergyType, TemplateId } from '../types/card';
+import { BASIC_SV_ENERGY_PROFILES } from '../utils/canvasRenderer';
 import { Printer, Download, RotateCcw, Plus, Trash2, Wand2 } from 'lucide-react';
 
 interface OperatorPanelProps {
@@ -516,6 +517,44 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
                   })}
                 </div>
               )}
+              {/* Energy Type & Card Color Picker (only for the Basic Pokémon layout) */}
+              {currentTemplate.id === 'basic_sv' && (
+                <div className="pt-3 border-t border-zinc-800/70 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-zinc-400">Energy Type &amp; Card Color</span>
+                    <span className="text-[11px] font-medium text-amber-300">
+                      {BASIC_SV_ENERGY_PROFILES[cardState.pokemonEnergyType || 'grass'].label}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(Object.keys(BASIC_SV_ENERGY_PROFILES) as PokemonEnergyType[]).map((eKey) => {
+                      const info = BASIC_SV_ENERGY_PROFILES[eKey];
+                      const active = (cardState.pokemonEnergyType || 'grass') === eKey;
+                      return (
+                        <button
+                          key={eKey}
+                          type="button"
+                          onClick={() => onUpdateState({ pokemonEnergyType: eKey })}
+                          title={info.label}
+                          className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-zinc-800 border-amber-400 text-white'
+                              : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-600'
+                          }`}
+                        >
+                          <img
+                            src={`/templates/energies/${eKey}.png?v=1`}
+                            alt={info.label}
+                            className="w-6 h-6 object-contain"
+                          />
+                          <span className="text-[9px] truncate w-full text-center">{info.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {templates.length > 1 && (
                 <label className="flex items-center justify-between gap-3 pt-2 border-t border-zinc-800/70 cursor-pointer select-none">
                   <div className="space-y-0.5">

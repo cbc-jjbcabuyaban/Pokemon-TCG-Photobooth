@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { CardState, CardTemplateConfig, AttackConfig } from '../types/card';
+import { CardState, CardTemplateConfig, AttackConfig, PokemonEnergyType } from '../types/card';
 import {
   calculateFitFontSize,
   calculatePhotoDrawTransform,
@@ -19,6 +19,10 @@ import {
 export const CARD_FONT_STACK = '"Gill Sans MT", "Gill Sans", "Gill Sans Nova", Cabin, "Segoe UI", sans-serif';
 /** Tall condensed numerals & GX logo used on official Sun & Moon / TAG TEAM GX cards (Futura Condensed / Barlow Condensed). */
 const CARD_NUM_FONT_STACK = '"Futura Condensed ExtraBold", "Futura-CondensedExtraBold", "Barlow Condensed", "Gill Sans", sans-serif';
+/** Body text & card rules on Scarlet & Violet Basic cards: Futura Condensed Medium (Barlow Condensed / Gill Sans fallback). */
+const CARD_BODY_CONDENSED_FONT = '"Futura Condensed Medium", "Futura-CondensedMedium", "Barlow Condensed", "Gill Sans", Cabin, sans-serif';
+/** HP & attack damage numbers on Scarlet & Violet Basic cards: Futura Heavy (Futura / Jost fallback). */
+const CARD_HP_HEAVY_FONT = '"Futura Heavy", "Futura-Bold", Futura, Jost, "Gill Sans", sans-serif';
 
 const SUPPORTER_FRAME_URL = '/templates/trainer_supporter_frame.png?v=7';
 
@@ -665,6 +669,227 @@ function drawTagTeamGxOverlay(
   ctx.restore();
 }
 
+/** Authentic Scarlet & Violet Basic Pokémon blank frames (all 9 basic energy types). */
+export const BASIC_SV_ENERGY_PROFILES: Record<
+  PokemonEnergyType,
+  {
+    label: string;
+    frameUrl: string;
+    weakness: PokemonTcgEnergyType;
+    retreatCount: number;
+    isDark?: boolean;
+  }
+> = {
+  grass:     { label: 'Grass',     frameUrl: '/templates/basic_sv_grass.png?v=3',     weakness: 'fire',      retreatCount: 2 },
+  fire:      { label: 'Fire',      frameUrl: '/templates/basic_sv_fire.png?v=3',      weakness: 'water',     retreatCount: 1 },
+  water:     { label: 'Water',     frameUrl: '/templates/basic_sv_water.png?v=3',     weakness: 'lightning', retreatCount: 1 },
+  lightning: { label: 'Lightning', frameUrl: '/templates/basic_sv_lightning.png?v=3', weakness: 'fighting',  retreatCount: 1 },
+  psychic:   { label: 'Psychic',   frameUrl: '/templates/basic_sv_psychic.png?v=3',   weakness: 'darkness',  retreatCount: 1 },
+  fighting:  { label: 'Fighting',  frameUrl: '/templates/basic_sv_fighting.png?v=3',  weakness: 'psychic',   retreatCount: 2 },
+  darkness:  { label: 'Darkness',  frameUrl: '/templates/basic_sv_darkness.png?v=3',  weakness: 'grass',     retreatCount: 1, isDark: true },
+  metal:     { label: 'Metal',     frameUrl: '/templates/basic_sv_metal.png?v=3',     weakness: 'fire',      retreatCount: 2 },
+  colorless: { label: 'Colorless', frameUrl: '/templates/basic_sv_colorless.png?v=3', weakness: 'fighting',  retreatCount: 1 }
+};
+
+/**
+ * Renders the Scarlet & Violet Basic Pokémon layout (basic_sv):
+ * - Draws the authentic blank energy frame PNG (with baked header orb & weakness/resistance/retreat bar)
+ * - Uses Gill Sans / Cabin (CARD_FONT_STACK) across all card text (white ink on Darkness)
+ * Only used when template.id === 'basic_sv'; existing layouts are untouched.
+ */
+function drawBasicSvCard(
+  ctx: CanvasRenderingContext2D,
+  cardState: CardState,
+  template: CardTemplateConfig,
+  width: number,
+  height: number
+) {
+  const rawEnergy = cardState.pokemonEnergyType;
+  const energy: PokemonEnergyType =
+    rawEnergy && rawEnergy in BASIC_SV_ENERGY_PROFILES ? rawEnergy : 'grass';
+  const profile = BASIC_SV_ENERGY_PROFILES[energy];
+  const ink = profile.isDark ? '#f8fafc' : '#111827';
+  const mutedInk = profile.isDark ? '#e2e8f0' : '#1f2937';
+
+  // 1. Authentic card frame PNG (retaining the exact original watercolor texture, silver border, orb & stat rails)
+  const frameImg = getCachedTemplateImage(profile.frameUrl);
+  if (isImageReady(frameImg)) {
+    ctx.drawImage(frameImg, 0, 0, width, height);
+  }
+
+  // Optional event logo sits above the frame and below card text
+  drawEventLogo(ctx, cardState, template);
+
+  if (template.hideTextOverlay) return;
+
+  // 3. HEADER: Card Name (left), HP + value (right; energy orb is baked into the blank frame)
+  ctx.save();
+  const headerBaselineY = 76;
+  const orbCx = width - 66;
+
+  const rawHp = (cardState.hp || template.defaultHp || '80').replace(/[^0-9]/g, '') || '80';
+  const hpRightX = orbCx - 32;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = ink;
+  ctx.font = `800 44px ${CARD_HP_HEAVY_FONT}`;
+  ctx.fillText(rawHp, hpRightX, headerBaselineY);
+  const hpW = ctx.measureText(rawHp).width;
+
+  ctx.font = `800 17px ${CARD_HP_HEAVY_FONT}`;
+  ctx.fillText('HP', hpRightX - hpW - 4, headerBaselineY);
+  const hpLabelW = ctx.measureText('HP').width;
+
+  const guestName = cardState.guestName.trim() || 'Wedding Celebration';
+  const nameStartX = 148;
+  const maxNameW = Math.max(140, hpRightX - hpW - hpLabelW - nameStartX - 18);
+  const nameSize = calculateFitFontSize(guestName, maxNameW, 42, 20, (s) => {
+    ctx.font = `700 ${s}px ${CARD_FONT_STACK}`;
+    return ctx.measureText(guestName).width;
+  });
+  ctx.textAlign = 'left';
+  ctx.font = `700 ${nameSize}px ${CARD_FONT_STACK}`;
+  ctx.fillStyle = ink;
+  ctx.fillText(guestName, nameStartX, headerBaselineY);
+  ctx.restore();
+
+  // 4. SILVER CAPTION BAR BELOW PHOTO WINDOW (y: 499..522)
+  ctx.save();
+  const seqShort = (cardState.sequenceNumber || '001/150').split('/')[0].padStart(4, '0');
+  const coupleShort = cardState.coupleNames?.trim() || 'PokéBooth Event';
+  const dateShort = cardState.footerDate?.trim() || cardState.weddingDate?.trim() || '';
+  const caption = `NO. ${seqShort}   ${coupleShort}${dateShort ? `   ${dateShort}` : ''}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#1f2937';
+  const capSize = calculateFitFontSize(caption, 560, 15, 10, (s) => {
+    ctx.font = `600 ${s}px ${CARD_BODY_CONDENSED_FONT}`;
+    return ctx.measureText(caption).width;
+  });
+  ctx.font = `600 ${capSize}px ${CARD_BODY_CONDENSED_FONT}`;
+  ctx.fillText(caption, width / 2, 511);
+  ctx.restore();
+
+  // 5. PRIMARY ATTACK ROW (with selected Energy PNG, Gill Sans font throughout)
+  const attackIndex = Math.min(
+    Math.max(0, cardState.selectedAttackIndex || 0),
+    Math.max(0, template.presetAttacks.length - 1)
+  );
+  const primaryAttack = template.presetAttacks[attackIndex];
+  if (primaryAttack) {
+    ctx.save();
+    const atkY = 668;
+    drawPokemonTcgEnergyIcon(ctx, energy, 74, atkY - 11, 18);
+
+    const dmgText = (cardState.customAttackDamage || primaryAttack.damage || '10').trim();
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = ink;
+    ctx.font = `800 34px ${CARD_HP_HEAVY_FONT}`;
+    ctx.fillText(dmgText, width - 58, atkY);
+    const dmgW = ctx.measureText(dmgText).width;
+
+    const atkNameX = 236;
+    const maxAtkW = Math.max(140, width - 58 - dmgW - atkNameX - 14);
+    const atkSize = calculateFitFontSize(primaryAttack.name, maxAtkW, 34, 20, (s) => {
+      ctx.font = `700 ${s}px ${CARD_FONT_STACK}`;
+      return ctx.measureText(primaryAttack.name).width;
+    });
+    ctx.textAlign = 'left';
+    ctx.font = `700 ${atkSize}px ${CARD_FONT_STACK}`;
+    ctx.fillStyle = ink;
+    ctx.fillText(primaryAttack.name, atkNameX, atkY);
+
+    const desc =
+      (cardState.customAttackDescription !== undefined
+        ? cardState.customAttackDescription
+        : primaryAttack.description) || '';
+    ctx.font = `500 25px ${CARD_BODY_CONDENSED_FONT}`;
+    ctx.fillStyle = mutedInk;
+    const lines = wrapText(ctx, desc, width - 116).slice(0, 4);
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, 58, atkY + 38 + idx * 28);
+    });
+    ctx.restore();
+  }
+
+  // 6. WEAKNESS / RESISTANCE / RETREAT BAR (labels & rails are baked into all 9 blank frames)
+  ctx.save();
+  const statY = 910;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = ink;
+  drawPokemonTcgEnergyIcon(ctx, profile.weakness, 132, statY, 12);
+  ctx.font = `800 20px ${CARD_HP_HEAVY_FONT}`;
+  ctx.fillText('×2', 149, statY + 1);
+
+  for (let i = 0; i < profile.retreatCount; i++) {
+    drawPokemonTcgEnergyIcon(ctx, 'colorless', 548 + i * 28, statY, 12);
+  }
+  ctx.restore();
+
+  // 7. FOOTER (LEFT: Illus + Regulation badge + Number; RIGHT: Flavor text; RIM: Copyright)
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = ink;
+  const illus = (cardState.illusLine ?? 'Illus. PokéBooth').trim() || 'Illus. PokéBooth';
+  ctx.font = `italic 600 14.5px ${CARD_FONT_STACK}`;
+  ctx.fillText(illus, 46, 962);
+
+  // Regulation mark "I" + "PB EN" badge + sequence number
+  ctx.fillStyle = '#ffffff';
+  drawRoundedRect(ctx, 46, 972, 18, 24, 4);
+  ctx.fill();
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `700 15px ${CARD_FONT_STACK}`;
+  ctx.textAlign = 'center';
+  ctx.fillText('I', 55, 989);
+
+  ctx.fillStyle = '#ffffff';
+  drawRoundedRect(ctx, 70, 972, 46, 24, 4);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `700 12px ${CARD_FONT_STACK}`;
+  ctx.fillText('PB EN', 93, 988);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = ink;
+  ctx.font = `700 16.5px ${CARD_FONT_STACK}`;
+  ctx.fillText(`${(cardState.sequenceNumber || '001/150').trim()} ●`, 124, 991);
+
+  // Bottom-right Pokédex entry (wedding flavor text — ignores the Supporter card's default rule line)
+  const rawFlavor = (cardState.flavorText || '').trim();
+  const isDefaultSupporterRule = rawFlavor === 'You may play only 1 Supporter card during your turn.';
+  const flavor = (!rawFlavor || isDefaultSupporterRule ? template.flavorText || '' : rawFlavor).trim();
+  if (flavor) {
+    ctx.font = `500 14.5px ${CARD_FONT_STACK}`;
+    ctx.fillStyle = mutedInk;
+    const fLines = wrapText(ctx, flavor, 396).slice(0, 3);
+    const lineH = 18.5;
+    const startY = fLines.length <= 2 ? 960 : 951;
+    fLines.forEach((line, idx) => {
+      ctx.fillText(line, 296, startY + idx * lineH);
+    });
+  }
+
+  // Bottom silver rim copyright
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `600 12.5px ${CARD_FONT_STACK}`;
+  ctx.fillStyle = '#334155';
+  ctx.fillText(
+    `©${new Date().getFullYear()} ${coupleShort}${dateShort ? ` · ${dateShort}` : ''}`,
+    width / 2,
+    height - 14
+  );
+  ctx.restore();
+}
+
 /**
  * Main function: Renders the complete 744 x 1040 px (63 x 88 mm @ 300 DPI) card
  */
@@ -999,7 +1224,8 @@ export function renderCardToCanvas(
   // LAYER 3: ART WINDOW BORDER & INNER BEVEL
   // -------------------------------------------------------------
   // If template has custom overlay image (e.g. transparent PNG / SVG frame), draw it on top of photo
-  const overlayUrl = getTemplateOverlayUrl(template);
+  // (basic_sv draws its hue-shifted body + neutral silver frame inside drawBasicSvCard instead)
+  const overlayUrl = template.id === 'basic_sv' ? undefined : getTemplateOverlayUrl(template);
   if (overlayUrl) {
     const overlayImg = getCachedTemplateImage(overlayUrl);
     if (overlayImg && overlayImg.complete && overlayImg.naturalWidth > 0) {
@@ -1042,12 +1268,17 @@ export function renderCardToCanvas(
   }
 
   // Optional event logo, right-middle on the card (above frame and photo, below text)
-  drawEventLogo(ctx, cardState, template);
+  // (basic_sv draws the event logo after its tinted body/silver frame inside drawBasicSvCard)
+  if (template.id !== 'basic_sv') {
+    drawEventLogo(ctx, cardState, template);
+  }
 
   // -------------------------------------------------------------
   // LAYER 4-7: HEADER, STATS, ATTACKS, AND FOOTER (OVERLAYS)
   // -------------------------------------------------------------
-  if (template.id === 'tag_team_gx') {
+  if (template.id === 'basic_sv') {
+    drawBasicSvCard(ctx, cardState, template, width, height);
+  } else if (template.id === 'tag_team_gx') {
     drawTagTeamGxOverlay(ctx, cardState, template, width, height);
   } else if (!template.hideTextOverlay && usesTrainerText(template)) {
     drawTrainerText(ctx, cardState, template, width, height);

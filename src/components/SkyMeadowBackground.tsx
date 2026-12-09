@@ -153,9 +153,40 @@ const PEEKERS = [
   { src: '/backgrounds/grass_torchic.png', aspect: 203 / 302 },
   { src: '/backgrounds/grass_mudkip.png', aspect: 309 / 330 }
 ];
+const LEAFEON_PIXEL_SRC =
+  'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/470.png';
+const MIMIKYU_PIXEL_SRC =
+  'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/778.png';
+const TOTAL_PEEK_SLOTS = PEEKERS.length + 1; // 4 single grass peekers + 1 Leafeon & Mimikyu pair
+const PAIR_PEEK_INDEX = PEEKERS.length;
 const PEEK_RISE = 0.55; // s
 const PEEK_HOLD = 3.1; // s
+const PEEK_PAIR_HOLD = 4.4; // s (slightly longer so guests enjoy the floating hearts)
 const PEEK_SINK = 0.5; // s
+
+/** Crisp 8-bit pixel-art heart SVG matching the pixel-art meadow style */
+const PixelHeart: React.FC<{ className?: string; fill?: string }> = ({
+  className = 'w-6 h-6',
+  fill = '#f43f5e'
+}) => (
+  <svg
+    viewBox="0 0 11 10"
+    className={className}
+    style={{ shapeRendering: 'crispEdges' }}
+    aria-hidden="true"
+  >
+    <path
+      d="M2,0 h2 v1 h1 v1 h1 v-1 h1 v-1 h2 v1 h1 v1 h1 v3 h-1 v1 h-1 v1 h-1 v1 h-1 v1 h-1 v1 h-1 v-1 h-1 v-1 h-1 v-1 h-1 v-1 h-1 v-1 h-1 v-3 h1 v-1 h1 z"
+      fill="#1e1b4b"
+    />
+    <path
+      d="M2,1 h2 v1 h1 v1 h1 v-1 h1 v-1 h2 v1 h1 v3 h-1 v1 h-1 v1 h-1 v1 h-1 v1 h-1 v-1 h-1 v-1 h-1 v-1 h-1 v-1 h-1 v-3 h1 z"
+      fill={fill}
+    />
+    <rect x="2" y="2" width="1" height="1" fill="#ffffff" />
+    <rect x="3" y="2" width="1" height="1" fill="#fecdd3" />
+  </svg>
+);
 
 interface Peek {
   index: number; // which sprite is up (or next)
@@ -242,6 +273,8 @@ export const SkyMeadowBackground: React.FC = memo(() => {
   const grassRef = useRef<HTMLCanvasElement | null>(null);
   const peekBoxRef = useRef<HTMLDivElement | null>(null);
   const peekRefs = useRef<Array<HTMLImageElement | null>>([]);
+  const pairPeekRef = useRef<HTMLDivElement | null>(null);
+  const pairHeartsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -308,40 +341,73 @@ export const SkyMeadowBackground: React.FC = memo(() => {
 
     const easeOutBack = (x: number) => 1 + 2.2 * Math.pow(x - 1, 3) + 1.2 * Math.pow(x - 1, 2);
 
-    /** One sprite at a time rises out of the grass, hops once, then ducks back down. */
+    /** Grass peekers (including the Leafeon & Mimikyu pair with hearts) take turns rising out of the grass behind the swaying fringe. */
     const peekFromGrass = (t: number) => {
       const imgs = peekRefs.current;
+      const pairEl = pairPeekRef.current;
+      const heartsEl = pairHeartsRef.current;
+      const isPair = peek.index === PAIR_PEEK_INDEX;
+
       if (!peek.showing) {
         if (t < peek.next) return;
         peek.showing = true;
         peek.start = t;
-        peek.side = 1 - peek.side;
-        const el = imgs[peek.index];
-        const spriteW = peekH * PEEKERS[peek.index].aspect;
+        peek.side = Math.random() < 0.5 ? 0 : 1;
+        const spriteW = isPair ? peekH * 3.1 : peekH * PEEKERS[peek.index].aspect;
         // left or right of the card, clear of the screen edge
-        const [from, to] = peek.side === 0 ? [0.05, 0.27] : [0.7, 0.93];
-        peek.x = cssW * (from + Math.random() * (to - from)) - (peek.side === 1 ? spriteW : 0);
-        if (el) el.style.visibility = 'visible';
+        const [from, to] = peek.side === 0 ? [0.04, 0.25] : [0.73, 0.94];
+        peek.x = Math.max(
+          8,
+          Math.min(cssW - spriteW - 8, cssW * (from + Math.random() * (to - from)) - (peek.side === 1 ? spriteW : 0))
+        );
+        if (isPair) {
+          if (pairEl) pairEl.style.visibility = 'visible';
+          if (heartsEl) heartsEl.style.opacity = '0';
+        } else {
+          const el = imgs[peek.index];
+          if (el) el.style.visibility = 'visible';
+        }
       }
-      const el = imgs[peek.index];
+
+      const hold = isPair ? PEEK_PAIR_HOLD : PEEK_HOLD;
       const age = t - peek.start;
-      const total = PEEK_RISE + PEEK_HOLD + PEEK_SINK;
+      const total = PEEK_RISE + hold + PEEK_SINK;
       if (age >= total) {
-        if (el) el.style.visibility = 'hidden';
+        if (isPair) {
+          if (pairEl) pairEl.style.visibility = 'hidden';
+          if (heartsEl) heartsEl.style.opacity = '0';
+        } else {
+          const el = imgs[peek.index];
+          if (el) el.style.visibility = 'hidden';
+        }
         peek.showing = false;
-        peek.index = (peek.index + 1) % PEEKERS.length;
-        peek.next = t + 1.2 + Math.random() * 1.3;
+        peek.index = (peek.index + 1) % TOTAL_PEEK_SLOTS;
+        peek.next = t + 1.4 + Math.random() * 2.2;
         return;
       }
+
       let up: number; // 0 = hidden below the grass, 1 = fully up
       if (age < PEEK_RISE) up = easeOutBack(age / PEEK_RISE);
-      else if (age < PEEK_RISE + PEEK_HOLD) up = 1;
-      else up = 1 - Math.pow((age - PEEK_RISE - PEEK_HOLD) / PEEK_SINK, 2);
-      // one small hop in the middle of the wait
+      else if (age < PEEK_RISE + hold) up = 1;
+      else up = 1 - Math.pow((age - PEEK_RISE - hold) / PEEK_SINK, 2);
+
+      // Cute hop in the middle of the hold
       const hopT = (age - PEEK_RISE - 1.1) / 0.45;
       const hop = hopT > 0 && hopT < 1 ? Math.sin(hopT * Math.PI) * peekH * 0.08 : 0;
-      const y = peekBottom - peekH + (1 - up) * (peekH + 8) - hop;
-      if (el) el.style.transform = `translate3d(${peek.x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+
+      if (isPair) {
+        const pairH = peekH * 2.15; // larger pair sprites + headroom above for floating 8-bit hearts
+        const y = peekBottom - pairH + (1 - up) * (pairH + 12) - hop;
+        if (pairEl) pairEl.style.transform = `translate3d(${peek.x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+        if (heartsEl) {
+          const showHearts = age >= PEEK_RISE * 0.85 && age <= PEEK_RISE + hold - 0.15;
+          heartsEl.style.opacity = showHearts ? '1' : '0';
+        }
+      } else {
+        const el = imgs[peek.index];
+        const y = peekBottom - peekH + (1 - up) * (peekH + 8) - hop;
+        if (el) el.style.transform = `translate3d(${peek.x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      }
     };
 
     const build = () => {
@@ -370,6 +436,10 @@ export const SkyMeadowBackground: React.FC = memo(() => {
       peekRefs.current.forEach((el) => {
         if (el) el.style.height = `${peekH}px`;
       });
+      if (pairPeekRef.current) {
+        pairPeekRef.current.style.width = `${Math.round(peekH * 3.1)}px`;
+        pairPeekRef.current.style.height = `${Math.round(peekH * 2.15)}px`;
+      }
 
       const rand = mulberry32(20261129);
       staticLayer = document.createElement('canvas');
@@ -508,6 +578,51 @@ export const SkyMeadowBackground: React.FC = memo(() => {
             style={{ visibility: 'hidden', willChange: 'transform' }}
           />
         ))}
+        {/* Leafeon & Mimikyu pixel-art pair peeking together out of the grass with floating 8-bit hearts */}
+        <div
+          ref={pairPeekRef}
+          aria-hidden="true"
+          className="absolute left-0 top-0 flex flex-col items-center justify-end"
+          style={{ visibility: 'hidden', willChange: 'transform' }}
+        >
+          {/* Floating 8-bit hearts above them */}
+          <div
+            ref={pairHeartsRef}
+            className="relative w-full flex-1 flex items-end justify-center transition-opacity duration-300 z-10"
+            style={{ opacity: 0, marginBottom: '-12%' }}
+          >
+            <div className="absolute bottom-0 left-1/2 -translate-x-1/2 animate-flirt-heart-main">
+              <PixelHeart className="w-7 h-7 sm:w-9 sm:h-9" fill="#f43f5e" />
+            </div>
+            <div className="absolute bottom-1 left-[28%] animate-flirt-heart-left">
+              <PixelHeart className="w-5 h-5 sm:w-6 sm:h-6" fill="#fb7185" />
+            </div>
+            <div className="absolute bottom-1 right-[28%] animate-flirt-heart-right">
+              <PixelHeart className="w-5 h-5 sm:w-6 sm:h-6" fill="#fda4af" />
+            </div>
+          </div>
+
+          {/* Leafeon (facing right) & Mimikyu (facing left) pixel sprites standing in the grass */}
+          <div
+            className="flex items-end justify-center w-full"
+            style={{ height: '77%', transform: 'translateY(10%)' }}
+          >
+            <img
+              src={LEAFEON_PIXEL_SRC}
+              alt=""
+              draggable={false}
+              className="h-full w-auto object-contain animate-flirt-nuzzle-left"
+              style={{ imageRendering: 'pixelated', transform: 'scaleX(-1)', marginRight: '-14%' }}
+            />
+            <img
+              src={MIMIKYU_PIXEL_SRC}
+              alt=""
+              draggable={false}
+              className="h-[92%] w-auto object-contain animate-flirt-nuzzle-right"
+              style={{ imageRendering: 'pixelated', marginLeft: '-14%' }}
+            />
+          </div>
+        </div>
       </div>
       <canvas
         ref={grassRef}

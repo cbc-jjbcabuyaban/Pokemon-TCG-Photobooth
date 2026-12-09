@@ -648,6 +648,99 @@
         "width": 260,
         "maxHeight": 110
       }
+    },
+    {
+      "id": "basic_sv",
+      "name": "Basic Pokémon",
+      "subtitle": "Classic Basic card with selectable Energy Type & dynamic card color",
+      "themeColor": "#84cc16",
+      "borderColor": "#cbd5e1",
+      "energyType": "celebrate",
+      "defaultStage": "BASIC",
+      "defaultHp": "80",
+      "headerBox": {
+        "x": 146,
+        "y": 30,
+        "width": 556,
+        "height": 64
+      },
+      "stageBox": {
+        "x": 16,
+        "y": 24,
+        "width": 130,
+        "height": 44
+      },
+      "artWindow": {
+        "x": 54,
+        "y": 99,
+        "width": 635,
+        "height": 396,
+        "borderRadius": 0
+      },
+      "attacksBox": {
+        "x": 54,
+        "y": 560,
+        "width": 636,
+        "height": 290
+      },
+      "footerBox": {
+        "x": 44,
+        "y": 938,
+        "width": 230,
+        "height": 68
+      },
+      "presetAttacks": [
+        {
+          "name": "Tie the Knot",
+          "energyCost": [
+            "colorless"
+          ],
+          "damage": "50",
+          "description": "Celebrate with the newlyweds! Every guest at the table shares endless joy, laughter, and unforgettable memories."
+        },
+        {
+          "name": "Wedding Cheer",
+          "energyCost": [
+            "celebrate"
+          ],
+          "damage": "40",
+          "description": "Raise your glass and cheer for the newlyweds. Restore full smiles to every guest at your table."
+        },
+        {
+          "name": "First Dance",
+          "energyCost": [
+            "love"
+          ],
+          "damage": "60",
+          "description": "Hit the dance floor with your partner. Flip a coin; if heads, this attack does 30 more joy."
+        },
+        {
+          "name": "Sweet Slice",
+          "energyCost": [
+            "fairy"
+          ],
+          "damage": "30",
+          "description": "Share a slice of wedding cake. Heal 30 damage from this Pokémon and draw a happy memory."
+        },
+        {
+          "name": "Photo Flash",
+          "energyCost": [
+            "colorless"
+          ],
+          "damage": "50",
+          "description": "Strike your best pose in front of the camera. This card becomes a treasured keepsake forever."
+        }
+      ],
+      "flavorText": "Born on a day of love and celebration, it cherishes every laugh, toast, and memory shared with the newlyweds.",
+      "foilEffect": "none",
+      "overlayImageUrl": "/templates/basic_sv_frame.png?v=1",
+      "hideDefaultFrame": true,
+      "logoAnchor": {
+        "cx": 555,
+        "cy": 450,
+        "width": 230,
+        "maxHeight": 95
+      }
     }
   ]
 }
