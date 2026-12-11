@@ -17,6 +17,7 @@ import { SetupGuideModal } from './components/SetupGuideModal';
 import { LiveViewControls } from './components/LiveViewControls';
 import { TemplateUploadModal } from './components/TemplateUploadModal';
 import { GuestDisplayScreen } from './components/GuestDisplayScreen';
+import { WeddingGalleryScreen } from './components/WeddingGalleryScreen';
 import { GuestDisplayModal } from './components/GuestDisplayModal';
 import { ChromaKeyControls } from './components/ChromaKeyControls';
 import { DEFAULT_CHROMA_KEY_CONFIG } from './config/virtualBackgrounds';
@@ -105,7 +106,16 @@ function playShutterSound() {
 }
 
 export default function App() {
-  // Check if opened as dedicated secondary guest display screen
+  // Check if opened as dedicated secondary guest display screen or live wedding gallery
+  const isGalleryScreen = typeof window !== 'undefined' && (
+    window.location.pathname.startsWith('/gallery') ||
+    window.location.search.includes('gallery=true')
+  );
+
+  if (isGalleryScreen) {
+    return <WeddingGalleryScreen />;
+  }
+
   const isDisplayScreen = typeof window !== 'undefined' && (
     window.location.pathname.startsWith('/display') ||
     window.location.search.includes('display=true') ||
@@ -487,6 +497,18 @@ export default function App() {
       selectedAttackIndex: 0
     }));
   }, [availableTemplates]);
+
+  // Hydrate persisted collector number (and Secret Rare counter) from the server on mount
+  useEffect(() => {
+    fetch('/api/keepsake/counter')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.formatted) {
+          setCardState((prev) => ({ ...prev, sequenceNumber: data.formatted }));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Update card state helper
   const handleUpdateState = useCallback((partial: Partial<CardState>) => {
@@ -974,6 +996,10 @@ export default function App() {
       }
 
       const filename = generateCardFilename(cardState.guestName);
+      const activeQuote =
+        cardState.customAttackDescription !== undefined
+          ? cardState.customAttackDescription
+          : currentTemplate.presetAttacks[cardState.selectedAttackIndex]?.description || '';
 
       const res = await fetch('/api/cards/save', {
         method: 'POST',
@@ -982,11 +1008,19 @@ export default function App() {
           filename,
           dataUrl,
           guestName: cardState.guestName,
-          templateId: cardState.templateId
+          templateId: cardState.templateId,
+          sequenceNumber: cardState.sequenceNumber,
+          quote: activeQuote,
+          coupleNames: cardState.coupleNames,
+          weddingDate: cardState.weddingDate
         })
       });
 
       if (res.ok) {
+        const saveResult = await res.json().catch(() => null);
+        if (saveResult?.nextSequenceNumber) {
+          setCardState((prev) => ({ ...prev, sequenceNumber: saveResult.nextSequenceNumber }));
+        }
         setSaveSuccessMsg(`Archived: ${filename}`);
         setTimeout(() => setSaveSuccessMsg(null), 4000);
         fetchRecentCards();
@@ -1443,6 +1477,13 @@ export default function App() {
             handleUpdateState({
               guestName: card.guestName,
               templateId: (card.templateId as any) || 'supporter'
+            });
+          }}
+          onShowQrOnDisplay={(card, qrDataUrl, downloadUrl) => {
+            broadcastDisplayMessage('SHOW_QR_ON_DISPLAY', {
+              renderedCard: card,
+              qrDataUrl,
+              downloadUrl
             });
           }}
           onRefresh={fetchRecentCards}

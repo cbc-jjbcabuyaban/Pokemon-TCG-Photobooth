@@ -40,7 +40,162 @@ const RENDERED_DIR = path.resolve(DATA_DIR, 'rendered_cards');
 const TEMPLATES_DIR = path.resolve(DATA_DIR, 'templates');
 const TEMPLATES_OVERLAYS_DIR = path.resolve(TEMPLATES_DIR, 'overlays');
 const WIFI_CONFIG_PATH = path.resolve(DATA_DIR, 'wifi_config.json');
+const COUNTER_PATH = path.resolve(DATA_DIR, 'card_counter.json');
 const CERTS_DIR = path.resolve(DATA_DIR, 'certs');
+
+interface CardCounterConfig {
+  nextNumber: number;
+  setTotal: number;
+}
+
+function formatCollectorNumber(num: number, setTotal: number): string {
+  const padWidth = Math.max(3, String(Math.max(1, setTotal)).length);
+  return `${String(Math.max(1, num)).padStart(padWidth, '0')}/${setTotal}`;
+}
+
+function parseCollectorNumber(seq?: string): { num: number; total: number } | null {
+  const m = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(seq || '');
+  if (!m) return null;
+  return { num: parseInt(m[1], 10), total: parseInt(m[2], 10) };
+}
+
+function readCardCounter(): CardCounterConfig {
+  try {
+    if (fs.existsSync(COUNTER_PATH)) {
+      const raw = JSON.parse(fs.readFileSync(COUNTER_PATH, 'utf-8'));
+      const nextNumber = Math.max(1, parseInt(raw.nextNumber, 10) || 1);
+      const setTotal = Math.max(1, parseInt(raw.setTotal, 10) || 150);
+      return { nextNumber, setTotal };
+    }
+  } catch {}
+  // Bootstrap from existing saved cards count so numbering continues seamlessly
+  let existingCount = 0;
+  try {
+    if (fs.existsSync(RENDERED_DIR)) {
+      existingCount = fs.readdirSync(RENDERED_DIR).filter((f) => /\.(png|jpe?g)$/i.test(f)).length;
+    }
+  } catch {}
+  return { nextNumber: existingCount + 1, setTotal: 150 };
+}
+
+function writeCardCounter(cfg: CardCounterConfig) {
+  try {
+    fs.writeFileSync(
+      COUNTER_PATH,
+      JSON.stringify(
+        {
+          nextNumber: Math.max(1, Math.floor(cfg.nextNumber)),
+          setTotal: Math.max(1, Math.floor(cfg.setTotal))
+        },
+        null,
+        2
+      )
+    );
+  } catch (err) {
+    console.warn('Could not persist card_counter.json:', err);
+  }
+}
+
+/** Standard IEEE 802.3 CRC-32 table for pure-Node ZIP creation (zero external dependencies). */
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32Buffer(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc = CRC32_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** Builds a standard Store-mode (method 0) ZIP archive buffer—fast and optimal for PNGs + CSV. */
+function buildZipBuffer(entries: Array<{ name: string; data: Buffer; date?: Date }>): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8');
+    const data = entry.data;
+    const crc = crc32Buffer(data);
+    const d = entry.date || new Date();
+    const dosTime =
+      ((d.getHours() & 0x1f) << 11) |
+      ((d.getMinutes() & 0x3f) << 5) |
+      ((d.getSeconds() >> 1) & 0x1f);
+    const dosDate =
+      (((Math.max(1980, d.getFullYear()) - 1980) & 0x7f) << 9) |
+      (((d.getMonth() + 1) & 0x0f) << 5) |
+      (d.getDate() & 0x1f);
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0); // local file header signature
+    localHeader.writeUInt16LE(20, 4); // version needed
+    localHeader.writeUInt16LE(0x0800, 6); // UTF-8 flag
+    localHeader.writeUInt16LE(0, 8); // compression method: store
+    localHeader.writeUInt16LE(dosTime, 10);
+    localHeader.writeUInt16LE(dosDate, 12);
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(data.length, 18);
+    localHeader.writeUInt32LE(data.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    localParts.push(localHeader, nameBuf, data);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0); // central dir signature
+    centralHeader.writeUInt16LE(20, 4); // version made by
+    centralHeader.writeUInt16LE(20, 6); // version needed
+    centralHeader.writeUInt16LE(0x0800, 8); // UTF-8 flag
+    centralHeader.writeUInt16LE(0, 10); // store
+    centralHeader.writeUInt16LE(dosTime, 12);
+    centralHeader.writeUInt16LE(dosDate, 14);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(data.length, 20);
+    centralHeader.writeUInt32LE(data.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+
+    centralParts.push(centralHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + data.length;
+  }
+
+  const centralSize = centralParts.reduce((sum, b) => sum + b.length, 0);
+  const endRecord = Buffer.alloc(22);
+  endRecord.writeUInt32LE(0x06054b50, 0); // EOCD signature
+  endRecord.writeUInt16LE(0, 4);
+  endRecord.writeUInt16LE(0, 6);
+  endRecord.writeUInt16LE(entries.length, 8);
+  endRecord.writeUInt16LE(entries.length, 10);
+  endRecord.writeUInt32LE(centralSize, 12);
+  endRecord.writeUInt32LE(offset, 16);
+  endRecord.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, ...centralParts, endRecord]);
+}
+
+function escapeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
 
 interface WifiConfig {
   ssid: string;
@@ -626,7 +781,7 @@ app.post('/api/photos/upload', (req: Request, res: Response) => {
 // Save rendered 300 DPI card to ./rendered_cards/
 app.post('/api/cards/save', (req: Request, res: Response) => {
   try {
-    const { filename, dataUrl, guestName, templateId } = req.body;
+    const { filename, dataUrl, guestName, templateId, sequenceNumber, quote, coupleNames, weddingDate } = req.body;
     if (!dataUrl || !filename) {
       return res.status(400).json({ error: 'Missing dataUrl or filename' });
     }
@@ -642,7 +797,18 @@ app.post('/api/cards/save', (req: Request, res: Response) => {
 
     fs.writeFileSync(targetPath, buffer);
 
-    // Save lightweight JSON meta alongside
+    // Update persisted collector number counter (supports Secret Rare mode when num > setTotal)
+    const counter = readCardCounter();
+    const usedSeq = (typeof sequenceNumber === 'string' && sequenceNumber.trim())
+      ? sequenceNumber.trim()
+      : formatCollectorNumber(counter.nextNumber, counter.setTotal);
+    const parsed = parseCollectorNumber(usedSeq);
+    const isSecretRare = parsed ? parsed.num > parsed.total : false;
+    const nextNum = parsed ? Math.max(counter.nextNumber + 1, parsed.num + 1) : counter.nextNumber + 1;
+    const nextTotal = parsed ? parsed.total : counter.setTotal;
+    writeCardCounter({ nextNumber: nextNum, setTotal: nextTotal });
+
+    // Save lightweight JSON meta alongside (also powers Digital Guestbook & Pokédex Gallery)
     const metaPath = path.join(RENDERED_DIR, `${safeFilename}.json`);
     fs.writeFileSync(
       metaPath,
@@ -651,6 +817,11 @@ app.post('/api/cards/save', (req: Request, res: Response) => {
           filename: safeFilename,
           guestName: guestName || 'Guest',
           templateId: templateId || 'classic',
+          sequenceNumber: usedSeq,
+          isSecretRare,
+          quote: typeof quote === 'string' ? quote : '',
+          coupleNames: typeof coupleNames === 'string' ? coupleNames : '',
+          weddingDate: typeof weddingDate === 'string' ? weddingDate : '',
           timestamp: Date.now(),
           size: buffer.length
         },
@@ -662,7 +833,12 @@ app.post('/api/cards/save', (req: Request, res: Response) => {
     res.json({
       success: true,
       filename: safeFilename,
-      url: `/rendered_cards/${encodeURIComponent(safeFilename)}`
+      url: `/rendered_cards/${encodeURIComponent(safeFilename)}`,
+      sequenceNumber: usedSeq,
+      isSecretRare,
+      nextSequenceNumber: formatCollectorNumber(nextNum, nextTotal),
+      nextNumber: nextNum,
+      setTotal: nextTotal
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -682,6 +858,9 @@ app.get('/api/cards/recent', (_req: Request, res: Response) => {
       const stat = fs.statSync(fullPath);
       let guestName = file.replace(/^[0-9]+_[0-9]+_/, '').replace(/\.png$/i, '').replace(/_/g, ' ');
       let templateId = 'classic';
+      let sequenceNumber: string | undefined;
+      let isSecretRare = false;
+      let quote = '';
 
       const metaPath = path.join(RENDERED_DIR, `${file}.json`);
       if (fs.existsSync(metaPath)) {
@@ -689,7 +868,15 @@ app.get('/api/cards/recent', (_req: Request, res: Response) => {
           const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
           if (meta.guestName) guestName = meta.guestName;
           if (meta.templateId) templateId = meta.templateId;
+          if (meta.sequenceNumber) sequenceNumber = meta.sequenceNumber;
+          if (typeof meta.isSecretRare === 'boolean') isSecretRare = meta.isSecretRare;
+          if (typeof meta.quote === 'string') quote = meta.quote;
         } catch {}
+      }
+
+      if (sequenceNumber && !isSecretRare) {
+        const parsed = parseCollectorNumber(sequenceNumber);
+        if (parsed && parsed.num > parsed.total) isSecretRare = true;
       }
 
       return {
@@ -697,6 +884,9 @@ app.get('/api/cards/recent', (_req: Request, res: Response) => {
         url: `/rendered_cards/${encodeURIComponent(file)}`,
         guestName,
         templateId,
+        sequenceNumber,
+        isSecretRare,
+        quote,
         timestamp: stat.mtimeMs,
         size: stat.size
       };
@@ -704,6 +894,163 @@ app.get('/api/cards/recent', (_req: Request, res: Response) => {
 
     cards.sort((a, b) => b.timestamp - a.timestamp);
     res.json({ cards, renderedDir: './rendered_cards' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Persisted Collector Number Counter (with Secret Rare Mode when nextNumber > setTotal)
+app.get('/api/keepsake/counter', (_req: Request, res: Response) => {
+  const counter = readCardCounter();
+  res.json({
+    nextNumber: counter.nextNumber,
+    setTotal: counter.setTotal,
+    formatted: formatCollectorNumber(counter.nextNumber, counter.setTotal),
+    isSecretRare: counter.nextNumber > counter.setTotal
+  });
+});
+
+app.post('/api/keepsake/counter', (req: Request, res: Response) => {
+  const current = readCardCounter();
+  const nextNumber = req.body?.nextNumber !== undefined
+    ? Math.max(1, parseInt(String(req.body.nextNumber), 10) || current.nextNumber)
+    : current.nextNumber;
+  const setTotal = req.body?.setTotal !== undefined
+    ? Math.max(1, parseInt(String(req.body.setTotal), 10) || current.setTotal)
+    : current.setTotal;
+  writeCardCounter({ nextNumber, setTotal });
+  res.json({
+    nextNumber,
+    setTotal,
+    formatted: formatCollectorNumber(nextNumber, setTotal),
+    isSecretRare: nextNumber > setTotal
+  });
+});
+
+function buildGuestbookRows() {
+  const files = fs.existsSync(RENDERED_DIR)
+    ? fs.readdirSync(RENDERED_DIR).filter((f) => /\.(png|jpe?g)$/i.test(f))
+    : [];
+
+  const rows = files.map((file) => {
+    const fullPath = path.join(RENDERED_DIR, file);
+    const stat = fs.statSync(fullPath);
+    let guestName = file.replace(/^[0-9]+_[0-9]+_/, '').replace(/\.png$/i, '').replace(/_/g, ' ');
+    let templateId = 'classic';
+    let sequenceNumber = '';
+    let isSecretRare = false;
+    let quote = '';
+    let timestamp = stat.mtimeMs;
+
+    const metaPath = path.join(RENDERED_DIR, `${file}.json`);
+    if (fs.existsSync(metaPath)) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+        if (meta.guestName) guestName = meta.guestName;
+        if (meta.templateId) templateId = meta.templateId;
+        if (meta.sequenceNumber) sequenceNumber = meta.sequenceNumber;
+        if (typeof meta.isSecretRare === 'boolean') isSecretRare = meta.isSecretRare;
+        if (typeof meta.quote === 'string') quote = meta.quote;
+        if (typeof meta.timestamp === 'number') timestamp = meta.timestamp;
+      } catch {}
+    }
+
+    const parsed = parseCollectorNumber(sequenceNumber);
+    if (parsed && parsed.num > parsed.total) isSecretRare = true;
+
+    return {
+      sequenceNumber,
+      isSecretRare,
+      guestName,
+      quote,
+      templateId,
+      timestamp,
+      isoDate: new Date(timestamp).toISOString(),
+      filename: file
+    };
+  });
+
+  rows.sort((a, b) => a.timestamp - b.timestamp);
+  return rows;
+}
+
+function buildGuestbookCsv(rows: ReturnType<typeof buildGuestbookRows>): string {
+  const header = ['Collector #', 'Secret Rare', 'Guest Name', 'Card Message / Quote', 'Card Style', 'Captured At', 'Filename'];
+  const lines = [header.map(escapeCsvCell).join(',')];
+  for (const r of rows) {
+    lines.push(
+      [
+        r.sequenceNumber || '-',
+        r.isSecretRare ? 'YES (SECRET RARE)' : 'No',
+        r.guestName,
+        r.quote,
+        r.templateId,
+        r.isoDate,
+        r.filename
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
+  return '\uFEFF' + lines.join('\r\n'); // UTF-8 BOM for clean Excel opening
+}
+
+// Digital Guestbook Export (CSV or JSON)
+app.get('/api/keepsake/guestbook', (req: Request, res: Response) => {
+  try {
+    const rows = buildGuestbookRows();
+    const format = String(req.query.format || 'json').toLowerCase();
+    if (format === 'csv') {
+      const csv = buildGuestbookCsv(rows);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="PokeBooth_Wedding_Guestbook.csv"');
+      return res.send(csv);
+    }
+    const counter = readCardCounter();
+    res.setHeader('Content-Disposition', 'attachment; filename="PokeBooth_Wedding_Guestbook.json"');
+    return res.json({
+      exportedAt: new Date().toISOString(),
+      totalCards: rows.length,
+      secretRareCount: rows.filter((r) => r.isSecretRare).length,
+      setTotal: counter.setTotal,
+      entries: rows
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Bulk Download All Wedding Cards + Guestbook CSV as a single ZIP
+app.get('/api/keepsake/export-zip', (_req: Request, res: Response) => {
+  try {
+    const files = fs.existsSync(RENDERED_DIR)
+      ? fs.readdirSync(RENDERED_DIR).filter((f) => /\.(png|jpe?g)$/i.test(f)).sort()
+      : [];
+
+    const zipEntries: Array<{ name: string; data: Buffer; date?: Date }> = [];
+    for (const file of files) {
+      const fullPath = path.join(RENDERED_DIR, file);
+      const stat = fs.statSync(fullPath);
+      zipEntries.push({
+        name: `cards/${file}`,
+        data: fs.readFileSync(fullPath),
+        date: stat.mtime
+      });
+    }
+
+    const rows = buildGuestbookRows();
+    zipEntries.push({
+      name: 'Wedding_Guestbook.csv',
+      data: Buffer.from(buildGuestbookCsv(rows), 'utf8'),
+      date: new Date()
+    });
+
+    const zipBuf = buildZipBuffer(zipEntries);
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="PokeBooth_Wedding_Cards_${stamp}.zip"`);
+    res.setHeader('Content-Length', String(zipBuf.length));
+    res.send(zipBuf);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

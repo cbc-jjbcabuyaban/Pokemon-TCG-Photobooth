@@ -12,7 +12,8 @@ import {
   CARD_WIDTH_PX,
   CARD_HEIGHT_PX,
   CARD_DPI,
-  CARD_CORNER_RADIUS_PX
+  CARD_CORNER_RADIUS_PX,
+  isSecretRareNumber
 } from './cardLogic';
 
 /** Real cards are set in Gill Sans. Gill Sans MT ships with Windows/Office; Cabin is a free look-alike. */
@@ -382,16 +383,19 @@ function drawTrainerText(
   const footLine = Math.round(footSize * 1.2);
   const illus = (cardState.illusLine ?? 'Illus. PokéBooth').trim();
   const date = (cardState.footerDate?.trim() || cardState.weddingDate || '').trim();
-  const number = (cardState.sequenceNumber || '001/150').trim();
+  const rawNumber = (cardState.sequenceNumber || '001/150').trim();
+  const secretRare = isSecretRareNumber(rawNumber);
+  const number = secretRare ? `${rawNumber} ★` : rawNumber;
   const bold = `italic bold ${footSize}px ${CARD_FONT_STACK}`;
   const plain = `${footSize}px ${CARD_FONT_STACK}`;
   const colour = template.footerColor ?? (panel ? '#2a2a2a' : '#ffffff');
-  const paint = (text: string, x: number, y: number) => {
+  const paint = (text: string, x: number, y: number, overrideColor?: string) => {
+    const c = overrideColor ?? colour;
     if (panel) {
-      ctx.fillStyle = colour;
+      ctx.fillStyle = c;
       ctx.fillText(text, x, y);
     } else {
-      drawOutlinedText(ctx, text, x, y, colour, 'rgba(10, 12, 16, 0.85)', 4);
+      drawOutlinedText(ctx, text, x, y, c, 'rgba(10, 12, 16, 0.85)', 4);
     }
   };
 
@@ -413,24 +417,34 @@ function drawTrainerText(
     if (number) {
       const nb = template.footerNumberBox ?? fb;
       ctx.textAlign = 'right';
-      paint(number, nb.x + nb.width, nb.y + nb.height / 2 + footSize / 2);
+      paint(
+        number,
+        nb.x + nb.width,
+        nb.y + nb.height / 2 + footSize / 2,
+        secretRare ? (panel ? '#b45309' : '#fde047') : undefined
+      );
     }
   } else {
-    const lines: Array<{ text: string; font: string }> =
+    const lines: Array<{ text: string; font: string; gold?: boolean }> =
       layout === 'stack2'
         ? [
             { text: illus, font: bold },
-            { text: [date, number].filter(Boolean).join(' · '), font: bold }
+            { text: [date, number].filter(Boolean).join(' · '), font: bold, gold: secretRare }
           ]
         : [
             { text: illus, font: bold },
             { text: date, font: plain },
-            { text: number, font: bold }
+            { text: number, font: bold, gold: secretRare }
           ];
     const shown = lines.filter((l) => l.text);
     shown.forEach((line, i) => {
       ctx.font = line.font;
-      paint(line.text, fb.x, fb.y + fb.height - (shown.length - 1 - i) * footLine);
+      paint(
+        line.text,
+        fb.x,
+        fb.y + fb.height - (shown.length - 1 - i) * footLine,
+        line.gold ? (panel ? '#b45309' : '#fde047') : undefined
+      );
     });
   }
   ctx.restore();
@@ -657,9 +671,11 @@ function drawTagTeamGxOverlay(
   ctx.font = `italic 600 14.5px ${CARD_FONT_STACK}`;
   drawOutlinedText(ctx, illusText, 44, 948, '#ffffff', '#0f172a', 3.5);
 
-  const numText = `${(cardState.sequenceNumber || '001/150').trim()} ★`;
+  const rawSeqGx = (cardState.sequenceNumber || '001/150').trim();
+  const isSecretGx = isSecretRareNumber(rawSeqGx);
+  const numText = isSecretGx ? `${rawSeqGx} ★★` : `${rawSeqGx} ★`;
   ctx.font = `700 16.5px ${CARD_FONT_STACK}`;
-  drawOutlinedText(ctx, numText, 44, 974, '#ffffff', '#0f172a', 4);
+  drawOutlinedText(ctx, numText, 44, 974, isSecretGx ? '#fde047' : '#ffffff', '#0f172a', 4);
 
   const coupleText = cardState.coupleNames?.trim() || 'PokéBooth';
   const dateText = (cardState.footerDate?.trim() || cardState.weddingDate?.trim() || '');
@@ -858,9 +874,15 @@ function drawBasicSvCard(
   ctx.fillText('PB EN', 93, 988);
 
   ctx.textAlign = 'left';
-  ctx.fillStyle = ink;
+  const rawSeqSv = (cardState.sequenceNumber || '001/150').trim();
+  const isSecretSv = isSecretRareNumber(rawSeqSv);
   ctx.font = `700 16.5px ${CARD_FONT_STACK}`;
-  ctx.fillText(`${(cardState.sequenceNumber || '001/150').trim()} ●`, 124, 991);
+  if (isSecretSv) {
+    drawOutlinedText(ctx, `${rawSeqSv} ★`, 124, 991, '#fde047', '#78350f', 3.5);
+  } else {
+    ctx.fillStyle = ink;
+    ctx.fillText(`${rawSeqSv} ●`, 124, 991);
+  }
 
   // Bottom-right Pokédex entry (wedding flavor text — ignores the Supporter card's default rule line)
   const rawFlavor = (cardState.flavorText || '').trim();
@@ -1532,13 +1554,15 @@ export function renderCardToCanvas(
     // Card sequence number & Rarity icon
     ctx.textAlign = 'right';
     const seq = cardState.sequenceNumber || '042/150';
+    const isSecretClassic = isSecretRareNumber(seq);
     ctx.font = 'bold 13px "Courier New", monospace';
-    ctx.fillText(seq, fb.x + fb.width - 24, fb.y + 22);
+    ctx.fillStyle = isSecretClassic ? '#d97706' : '#334155';
+    ctx.fillText(seq, fb.x + fb.width - (isSecretClassic ? 32 : 24), fb.y + 22);
 
-    // Star / Holo badge
+    // Star / Holo badge (Gold double-star for Secret Rare cards above set total)
     ctx.font = 'bold 15px sans-serif';
     ctx.fillStyle = '#f59e0b';
-    ctx.fillText('★', fb.x + fb.width - 6, fb.y + 22);
+    ctx.fillText(isSecretClassic ? '★★' : '★', fb.x + fb.width - 6, fb.y + 22);
 
     ctx.restore();
   }

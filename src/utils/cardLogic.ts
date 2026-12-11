@@ -69,6 +69,17 @@ export function nextCardNumber(current: string): string {
 }
 
 /**
+ * Secret Rare detection (authentic Pokémon TCG rule):
+ * Returns true whenever the card's collector number exceeds the base set total,
+ * e.g. "151/150" -> true, "150/150" -> false.
+ */
+export function isSecretRareNumber(sequenceNumber?: string): boolean {
+  const match = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(sequenceNumber || '');
+  if (!match) return false;
+  return parseInt(match[1], 10) > parseInt(match[2], 10);
+}
+
+/**
  * Sanitizes and generates a clean archive filename for cards:
  * format: YYYYMMDD_HHmmss_GuestName.png
  */

@@ -136,4 +136,7 @@ export interface RenderedCardRecord {
   templateId: TemplateId;
   timestamp: number;
   dataUrl?: string;
+  sequenceNumber?: string;
+  isSecretRare?: boolean;
+  quote?: string;
 }

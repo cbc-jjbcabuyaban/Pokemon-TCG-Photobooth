@@ -6,7 +6,8 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { CardState, CardTemplateConfig, PokemonEnergyType, TemplateId } from '../types/card';
 import { BASIC_SV_ENERGY_PROFILES } from '../utils/canvasRenderer';
-import { Printer, Download, RotateCcw, Plus, Trash2, Wand2 } from 'lucide-react';
+import { isSecretRareNumber } from '../utils/cardLogic';
+import { Printer, Download, RotateCcw, Plus, Trash2, Wand2, Sparkles, ExternalLink, FileSpreadsheet, Archive } from 'lucide-react';
 
 interface OperatorPanelProps {
   cardState: CardState;
@@ -297,23 +298,46 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
                     />
                   </div>
                   <div className="space-y-1">
-                    <label htmlFor="card-number-input" className="text-xs text-zinc-400 block">
-                      Number
-                    </label>
+                    <div className="flex items-center justify-between gap-1">
+                      <label htmlFor="card-number-input" className="text-xs text-zinc-400 block">
+                        Number
+                      </label>
+                      {isSecretRareNumber(cardState.sequenceNumber) && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-400/50 text-[10px] font-bold text-amber-300 flex items-center gap-0.5">
+                          <Sparkles className="w-2.5 h-2.5" />
+                          SR ★
+                        </span>
+                      )}
+                    </div>
                     <input
                       id="card-number-input"
                       type="text"
                       value={cardState.sequenceNumber}
-                      onChange={(e) => onUpdateState({ sequenceNumber: e.target.value })}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onUpdateState({ sequenceNumber: val });
+                        const m = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(val);
+                        if (m) {
+                          fetch('/api/keepsake/counter', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ nextNumber: parseInt(m[1], 10), setTotal: parseInt(m[2], 10) })
+                          }).catch(() => {});
+                        }
+                      }}
                       placeholder="001/150"
-                      title="Goes up by one with each photo, keeping the total"
+                      title="Goes up by one with each saved card; exceeding the set total unlocks gold Secret Rare ★"
                       maxLength={9}
-                      className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 focus:border-amber-400/80 rounded-lg text-sm font-mono tabular-nums text-white placeholder-zinc-600 focus:outline-none transition-colors"
+                      className={`w-full px-3 py-2 bg-zinc-950 border rounded-lg text-sm font-mono tabular-nums text-white placeholder-zinc-600 focus:outline-none transition-colors ${
+                        isSecretRareNumber(cardState.sequenceNumber)
+                          ? 'border-amber-400/80 text-amber-200'
+                          : 'border-zinc-800 focus:border-amber-400/80'
+                      }`}
                     />
                   </div>
                 </div>
                 <p className="text-[11px] text-zinc-500 -mt-2">
-                  Empty Date uses the Event Date. Number goes up by one with each photo.
+                  Persists on server. Past set total (e.g. 151/150) unlocks gold ★ Secret Rare mode!
                 </p>
 
                 {/* Event logo: optional set-style logo, right-middle on the card */}
@@ -747,6 +771,36 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
               ? 'Sheet: 2-Up'
               : 'Sheet: 4-Up'}
           </button>
+        </div>
+
+        {/* Wedding Keepsakes Quick Bar */}
+        <div className="grid grid-cols-3 gap-1.5 pt-1">
+          <a
+            href="/gallery"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="h-8 px-2 bg-zinc-900/90 hover:bg-zinc-800 text-amber-300 hover:text-amber-200 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition-colors border border-zinc-800 whitespace-nowrap"
+            title="Open Live Wedding Pokédex Gallery Wall"
+          >
+            <ExternalLink className="w-3 h-3 shrink-0" />
+            <span>Gallery</span>
+          </a>
+          <a
+            href="/api/keepsake/export-zip"
+            className="h-8 px-2 bg-zinc-900/90 hover:bg-zinc-800 text-emerald-300 hover:text-emerald-200 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition-colors border border-zinc-800 whitespace-nowrap"
+            title="Download all captured cards + guestbook CSV as a ZIP"
+          >
+            <Archive className="w-3 h-3 shrink-0" />
+            <span>All .zip</span>
+          </a>
+          <a
+            href="/api/keepsake/guestbook?format=csv"
+            className="h-8 px-2 bg-zinc-900/90 hover:bg-zinc-800 text-sky-300 hover:text-sky-200 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition-colors border border-zinc-800 whitespace-nowrap"
+            title="Export digital wedding guestbook CSV"
+          >
+            <FileSpreadsheet className="w-3 h-3 shrink-0" />
+            <span>Guestbook</span>
+          </a>
         </div>
 
         {saveSuccessMsg && (

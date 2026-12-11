@@ -153,11 +153,17 @@ const PEEKERS = [
   { src: '/backgrounds/grass_torchic.png', aspect: 203 / 302 },
   { src: '/backgrounds/grass_mudkip.png', aspect: 309 / 330 }
 ];
-const LEAFEON_PIXEL_SRC =
-  'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/470.png';
-const MIMIKYU_PIXEL_SRC =
-  'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/778.png';
-const TOTAL_PEEK_SLOTS = PEEKERS.length + 1; // 4 single grass peekers + 1 Leafeon & Mimikyu pair
+const LEAFEON_PIXEL_SRC = '/backgrounds/grass_leafeon.png';
+const MIMIKYU_PIXEL_SRC = '/backgrounds/grass_mimikyu.png';
+const WALK_RIGHT_SRC = '/backgrounds/mimikyu_leafeon_walk_right.png';
+const CUDDLE_PAIR_SRC = '/backgrounds/mimikyu_leafeon_cuddle.png';
+const WALK_LEFT_SRC = '/backgrounds/mimikyu_leafeon_walk_left.png';
+const WALK_FRAMES = 6;
+const WALK_CELL_ASPECT = 159 / 143;
+const WALK_FPS = 7;
+const CUDDLE_FPS = 4.5;
+const CUDDLE_HOLD_DUR = 4.6; // s staying in the open area cuddling with hearts
+const TOTAL_PEEK_SLOTS = PEEKERS.length + 1; // 4 single grass peekers + 1 Leafeon & Mimikyu pair (alternates back peek & front visit)
 const PAIR_PEEK_INDEX = PEEKERS.length;
 const PEEK_RISE = 0.55; // s
 const PEEK_HOLD = 3.1; // s
@@ -275,6 +281,10 @@ export const SkyMeadowBackground: React.FC = memo(() => {
   const peekRefs = useRef<Array<HTMLImageElement | null>>([]);
   const pairPeekRef = useRef<HTMLDivElement | null>(null);
   const pairHeartsRef = useRef<HTMLDivElement | null>(null);
+  const walkPairRef = useRef<HTMLDivElement | null>(null);
+  const walkRightImgRef = useRef<HTMLImageElement | null>(null);
+  const cuddleImgRef = useRef<HTMLImageElement | null>(null);
+  const walkLeftImgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -337,15 +347,43 @@ export const SkyMeadowBackground: React.FC = memo(() => {
     const gctx = grassCanvas?.getContext('2d') ?? null;
     let peekH = 120; // css px
     let peekBottom = 0; // css px: sprites stand on the bottom edge of the grass band
+    let walkH = 175; // css px: foreground walking Mimikyu & Leafeon height
+    let walkW = Math.round(walkH * WALK_CELL_ASPECT);
     const peek: Peek = { index: 0, showing: false, start: 0, next: lastTime / 1000 + 1.5, x: 0, side: 0 };
+    // Alternates Mimikyu & Leafeon between foreground 3-phase visit (in front) and grass peek (at the back)
+    let nextPairIsFrontWalk = true;
+    let currentPairIsFrontWalk = false;
+    let walkSide: 0 | 1 = 0; // 0 = enter from left, 1 = enter from right
+    let walkRestX = 48;
+    let walkTravelDur = 2.4;
 
     const easeOutBack = (x: number) => 1 + 2.2 * Math.pow(x - 1, 3) + 1.2 * Math.pow(x - 1, 2);
 
-    /** Grass peekers (including the Leafeon & Mimikyu pair with hearts) take turns rising out of the grass behind the swaying fringe. */
+    const setWalkSheet = (which: 'right' | 'cuddle' | 'left', frame: number) => {
+      const rightEl = walkRightImgRef.current;
+      const cuddleEl = cuddleImgRef.current;
+      const leftEl = walkLeftImgRef.current;
+      const shift = `translate3d(${-(frame * walkW)}px, 0, 0)`;
+      if (rightEl) {
+        rightEl.style.visibility = which === 'right' ? 'visible' : 'hidden';
+        if (which === 'right') rightEl.style.transform = shift;
+      }
+      if (cuddleEl) {
+        cuddleEl.style.visibility = which === 'cuddle' ? 'visible' : 'hidden';
+        if (which === 'cuddle') cuddleEl.style.transform = shift;
+      }
+      if (leftEl) {
+        leftEl.style.visibility = which === 'left' ? 'visible' : 'hidden';
+        if (which === 'left') leftEl.style.transform = shift;
+      }
+    };
+
+    /** Grass peekers take turns rising out of the back grass; Mimikyu & Leafeon cycle between peeking at the back and visiting in front. */
     const peekFromGrass = (t: number) => {
       const imgs = peekRefs.current;
       const pairEl = pairPeekRef.current;
       const heartsEl = pairHeartsRef.current;
+      const walkEl = walkPairRef.current;
       const isPair = peek.index === PAIR_PEEK_INDEX;
 
       if (!peek.showing) {
@@ -353,24 +391,107 @@ export const SkyMeadowBackground: React.FC = memo(() => {
         peek.showing = true;
         peek.start = t;
         peek.side = Math.random() < 0.5 ? 0 : 1;
-        const spriteW = isPair ? peekH * 3.1 : peekH * PEEKERS[peek.index].aspect;
-        // left or right of the card, clear of the screen edge
-        const [from, to] = peek.side === 0 ? [0.04, 0.25] : [0.73, 0.94];
-        peek.x = Math.max(
-          8,
-          Math.min(cssW - spriteW - 8, cssW * (from + Math.random() * (to - from)) - (peek.side === 1 ? spriteW : 0))
-        );
+
         if (isPair) {
-          if (pairEl) pairEl.style.visibility = 'visible';
-          if (heartsEl) heartsEl.style.opacity = '0';
+          currentPairIsFrontWalk = nextPairIsFrontWalk;
+          nextPairIsFrontWalk = !nextPairIsFrontWalk;
+          if (currentPairIsFrontWalk) {
+            // Rest in the open side meadow area clear of the centered card & bottom UI controls
+            const margin = Math.max(14, Math.min(cssW * 0.06, 84));
+            if (walkSide === 0) {
+              walkRestX = Math.max(12, Math.min(cssW * 0.22 - walkW * 0.5, margin));
+            } else {
+              walkRestX = Math.max(
+                cssW * 0.78 - walkW * 0.5,
+                cssW - walkW - margin
+              );
+              walkRestX = Math.min(cssW - walkW - 12, Math.max(12, walkRestX));
+            }
+            const edgeX = walkSide === 0 ? -walkW - 12 : cssW + 12;
+            const dist = Math.abs(walkRestX - edgeX);
+            walkTravelDur = Math.max(1.6, Math.min(3.2, dist / 120));
+            if (walkEl) walkEl.style.visibility = 'visible';
+            if (pairEl) pairEl.style.visibility = 'hidden';
+          } else {
+            const spriteW = peekH * 3.1;
+            const [from, to] = peek.side === 0 ? [0.04, 0.25] : [0.73, 0.94];
+            peek.x = Math.max(
+              8,
+              Math.min(cssW - spriteW - 8, cssW * (from + Math.random() * (to - from)) - (peek.side === 1 ? spriteW : 0))
+            );
+            if (pairEl) pairEl.style.visibility = 'visible';
+            if (heartsEl) heartsEl.style.opacity = '0';
+            if (walkEl) walkEl.style.visibility = 'hidden';
+          }
         } else {
+          const spriteW = peekH * PEEKERS[peek.index].aspect;
+          const [from, to] = peek.side === 0 ? [0.04, 0.25] : [0.73, 0.94];
+          peek.x = Math.max(
+            8,
+            Math.min(cssW - spriteW - 8, cssW * (from + Math.random() * (to - from)) - (peek.side === 1 ? spriteW : 0))
+          );
           const el = imgs[peek.index];
           if (el) el.style.visibility = 'visible';
         }
       }
 
-      const hold = isPair ? PEEK_PAIR_HOLD : PEEK_HOLD;
       const age = t - peek.start;
+
+      // Foreground Mimikyu & Leafeon 3-phase visit (shown in front):
+      // Left entry:  1st (walk_right) -> 2nd (cuddle in open area) -> 3rd (walk_left exit)
+      // Right entry: 3rd (walk_left)  -> 2nd (cuddle in open area) -> 1st (walk_right exit)
+      if (isPair && currentPairIsFrontWalk) {
+        const enterEnd = walkTravelDur;
+        const holdEnd = enterEnd + CUDDLE_HOLD_DUR;
+        const exitEnd = holdEnd + walkTravelDur;
+
+        if (age >= exitEnd) {
+          if (walkEl) walkEl.style.visibility = 'hidden';
+          walkSide = walkSide === 0 ? 1 : 0;
+          peek.showing = false;
+          peek.index = (peek.index + 1) % TOTAL_PEEK_SLOTS;
+          peek.next = t + 1.4 + Math.random() * 2.2;
+          return;
+        }
+
+        const edgeX = walkSide === 0 ? -walkW - 12 : cssW + 12;
+        // Sit on the meadow ground clear of the bottom UI buttons (~108px reserved at bottom)
+        const baseY = Math.max(
+          cssH * 0.52,
+          Math.min(cssH - walkH - 108, peekBottom - walkH * 0.72)
+        );
+
+        let x = walkRestX;
+        let y = baseY;
+
+        if (age < enterEnd) {
+          const p = age / walkTravelDur;
+          x = edgeX + (walkRestX - edgeX) * p;
+          y = baseY - Math.abs(Math.sin(age * Math.PI * 3.5)) * 2.5;
+          const frame = Math.floor(age * WALK_FPS) % WALK_FRAMES;
+          setWalkSheet(walkSide === 0 ? 'right' : 'left', frame);
+        } else if (age < holdEnd) {
+          const holdAge = age - enterEnd;
+          x = walkRestX;
+          y = baseY;
+          const frame = Math.floor(holdAge * CUDDLE_FPS) % WALK_FRAMES;
+          setWalkSheet('cuddle', frame);
+        } else {
+          const exitAge = age - holdEnd;
+          const p = exitAge / walkTravelDur;
+          x = walkRestX + (edgeX - walkRestX) * p;
+          y = baseY - Math.abs(Math.sin(exitAge * Math.PI * 3.5)) * 2.5;
+          const frame = Math.floor(exitAge * WALK_FPS) % WALK_FRAMES;
+          setWalkSheet(walkSide === 0 ? 'left' : 'right', frame);
+        }
+
+        if (walkEl) {
+          walkEl.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+        }
+        return;
+      }
+
+      const hold = isPair ? PEEK_PAIR_HOLD : PEEK_HOLD;
       const total = PEEK_RISE + hold + PEEK_SINK;
       if (age >= total) {
         if (isPair) {
@@ -439,6 +560,18 @@ export const SkyMeadowBackground: React.FC = memo(() => {
       if (pairPeekRef.current) {
         pairPeekRef.current.style.width = `${Math.round(peekH * 3.1)}px`;
         pairPeekRef.current.style.height = `${Math.round(peekH * 2.15)}px`;
+      }
+      walkH = Math.round(Math.min(220, Math.max(120, peekH * 1.45)));
+      walkW = Math.round(walkH * WALK_CELL_ASPECT);
+      if (walkPairRef.current) {
+        walkPairRef.current.style.width = `${walkW}px`;
+        walkPairRef.current.style.height = `${walkH}px`;
+      }
+      for (const imgEl of [walkRightImgRef.current, cuddleImgRef.current, walkLeftImgRef.current]) {
+        if (imgEl) {
+          imgEl.style.width = `${walkW * WALK_FRAMES}px`;
+          imgEl.style.height = `${walkH}px`;
+        }
       }
 
       const rand = mulberry32(20261129);
@@ -541,7 +674,8 @@ export const SkyMeadowBackground: React.FC = memo(() => {
   }, []);
 
   return (
-    <div className="absolute inset-0 pointer-events-none overflow-hidden select-none z-0" style={{ backgroundColor: '#79caf9' }}>
+    <>
+      <div className="absolute inset-0 pointer-events-none overflow-hidden select-none z-0" style={{ backgroundColor: '#79caf9' }}>
       <canvas
         ref={canvasRef}
         aria-hidden="true"
@@ -630,7 +764,41 @@ export const SkyMeadowBackground: React.FC = memo(() => {
         className="absolute inset-0 w-full h-full block"
         style={{ imageRendering: 'pixelated' }}
       />
-    </div>
+      </div>
+      {/* Foreground Mimikyu & Leafeon 3-phase visit: entrance -> cuddle in open area -> exit */}
+      <div className="fixed inset-0 pointer-events-none overflow-hidden select-none z-20" aria-hidden="true">
+        <div
+          ref={walkPairRef}
+          className="absolute left-0 top-0 overflow-hidden"
+          style={{ visibility: 'hidden', willChange: 'transform' }}
+        >
+          <img
+            ref={walkRightImgRef}
+            src={WALK_RIGHT_SRC}
+            alt=""
+            draggable={false}
+            className="absolute left-0 top-0 block max-w-none"
+            style={{ visibility: 'hidden', imageRendering: 'pixelated', willChange: 'transform' }}
+          />
+          <img
+            ref={cuddleImgRef}
+            src={CUDDLE_PAIR_SRC}
+            alt=""
+            draggable={false}
+            className="absolute left-0 top-0 block max-w-none"
+            style={{ visibility: 'hidden', imageRendering: 'pixelated', willChange: 'transform' }}
+          />
+          <img
+            ref={walkLeftImgRef}
+            src={WALK_LEFT_SRC}
+            alt=""
+            draggable={false}
+            className="absolute left-0 top-0 block max-w-none"
+            style={{ visibility: 'hidden', imageRendering: 'pixelated', willChange: 'transform' }}
+          />
+        </div>
+      </div>
+    </>
   );
 });
 

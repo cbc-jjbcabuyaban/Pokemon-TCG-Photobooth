@@ -11,6 +11,7 @@ export type DisplaySyncMessageType =
   | 'CANCEL_COUNTDOWN'
   | 'FLASH'
   | 'CARD_COMPLETED'
+  | 'SHOW_QR_ON_DISPLAY'
   | 'GUEST_TRIGGER_SNAP'
   | 'GUEST_SELECT_TEMPLATE'
   | 'GUEST_UPDATE_CARD'

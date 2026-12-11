@@ -43,7 +43,8 @@ import {
   ArrowRight,
   ArrowLeft,
   Sparkles,
-  BookOpen
+  BookOpen,
+  Shuffle
 } from 'lucide-react';
 
 type BgTheme = 'sky_meadow' | '8bit_overworld' | 'arena';
@@ -63,6 +64,20 @@ function initialWizardStep(): WizardStep {
 
 const CAMERA_MODE_KEY = 'pokebooth_display_camera';
 const CAMERA_DEVICE_KEY = 'pokebooth_display_camera_device_id';
+
+const WEDDING_QUICK_QUOTES: Array<{ label: string; text: string }> = [
+  { label: 'Team Bride', text: 'Team Bride! Ready to celebrate love all night long.' },
+  { label: 'Team Groom', text: 'Team Groom! Here for the vows, the vibes, and the open bar.' },
+  { label: 'Best Night!', text: 'Best wedding ever! Wishing the newlyweds a lifetime of adventures.' },
+  { label: 'Happy Tears', text: 'Certified happy cryer. Tissue count: super effective!' },
+  { label: 'Dance Floor', text: 'Catch me on the dance floor until the very last song!' },
+  { label: 'Open Bar', text: 'Open Bar Champion. Raise a glass to the happy couple!' },
+  { label: 'Forever Love', text: 'May your love story evolve stronger every single day.' },
+  { label: 'VIP Guest', text: 'Official Wedding VIP — witnessing the ultimate critical hit of love!' }
+];
+
+const IDLE_WARN_MS = 50_000;
+const IDLE_RESET_COUNTDOWN_S = 10;
 const KIOSK_MODE_KEY = 'pokebooth_display_kiosk';
 const TIMER_KEY = 'pokebooth_display_timer';
 const TIMER_OPTIONS = [3, 5, 0] as const;
@@ -243,6 +258,8 @@ export const GuestDisplayScreen: React.FC = () => {
   timerSecondsRef.current = timerSeconds;
   const [isSavingCard, setIsSavingCard] = useState<boolean>(false);
   const [savedPhotoUrl, setSavedPhotoUrl] = useState<string | null>(null);
+  const [idleSecondsLeft, setIdleSecondsLeft] = useState<number | null>(null);
+  const lastInteractionAtRef = useRef<number>(Date.now());
   const layoutPickerRef = useRef<HTMLDivElement | null>(null);
   const unlockTapCountRef = useRef<number>(0);
   const unlockTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -929,6 +946,25 @@ export const GuestDisplayScreen: React.FC = () => {
             setWizardStep('welcome');
           }
         }, 18000);
+      } else if (msg.type === 'SHOW_QR_ON_DISPLAY' && msg.payload?.renderedCard) {
+        setCompletedCard({
+          record: msg.payload.renderedCard,
+          qrDataUrl: msg.payload.qrDataUrl,
+          downloadUrl: msg.payload.downloadUrl
+        });
+        setIdleSecondsLeft(null);
+        if (wizardStepRef.current !== 'off') {
+          setWizardStep('done');
+        }
+        if (soundEnabled) playTone(880, 0.1);
+        if (celebrationTimeoutRef.current) clearTimeout(celebrationTimeoutRef.current);
+        celebrationTimeoutRef.current = setTimeout(() => {
+          setCompletedCard(null);
+          if (wizardStepRef.current === 'done') {
+            setIsLayoutLockedByPack(false);
+            setWizardStep('welcome');
+          }
+        }, 30000);
       } else if (msg.type === 'CAPTURE_FROM_GUEST') {
         // Mirror-only screens never take photos; the camera screen does
         if (cameraModeRef.current === 'off') return;
@@ -1186,11 +1222,62 @@ export const GuestDisplayScreen: React.FC = () => {
     setCompletedCard(null);
     setIsSavingCard(false);
     setIsLayoutLockedByPack(false);
+    setIsCustomizeOpen(false);
+    setIsPackModalOpen(false);
+    setIsLayoutPickerOpen(false);
+    setIdleSecondsLeft(null);
     syncPhoto(null);
     cardDirtyRef.current = true;
     setWizardStep('welcome');
     if (soundEnabled) playTone(740, 0.08);
   }, [soundEnabled, syncPhoto]);
+
+  // Auto-reset idle timer (Attract Mode): if a guest walks away mid-flow, warn for 10s then return to Welcome
+  useEffect(() => {
+    const isActiveGuestFlow =
+      wizardStep === 'layout' || wizardStep === 'customize' || wizardStep === 'capture';
+    if (!isActiveGuestFlow) {
+      setIdleSecondsLeft(null);
+      return;
+    }
+
+    lastInteractionAtRef.current = Date.now();
+    setIdleSecondsLeft(null);
+
+    const markActive = () => {
+      lastInteractionAtRef.current = Date.now();
+      setIdleSecondsLeft((prev) => (prev !== null ? null : prev));
+    };
+
+    window.addEventListener('pointerdown', markActive, { passive: true });
+    window.addEventListener('keydown', markActive);
+    window.addEventListener('input', markActive, true);
+
+    const interval = setInterval(() => {
+      // Pause idle countdown while actively counting down, flashing, or saving
+      if (cardStateRef.current.countdownSeconds !== null || cardStateRef.current.isFlashing || isSavingCard) {
+        lastInteractionAtRef.current = Date.now();
+        setIdleSecondsLeft(null);
+        return;
+      }
+      const elapsed = Date.now() - lastInteractionAtRef.current;
+      if (elapsed >= IDLE_WARN_MS) {
+        const remaining = IDLE_RESET_COUNTDOWN_S - Math.floor((elapsed - IDLE_WARN_MS) / 1000);
+        if (remaining <= 0) {
+          handleStartNewGuest();
+        } else {
+          setIdleSecondsLeft(remaining);
+        }
+      }
+    }, 1000);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('pointerdown', markActive);
+      window.removeEventListener('keydown', markActive);
+      window.removeEventListener('input', markActive, true);
+    };
+  }, [wizardStep, isSavingCard, handleStartNewGuest]);
 
   const handleAdvanceFromLayout = useCallback(() => {
     if (soundEnabled) playTone(740, 0.08);
@@ -2341,6 +2428,51 @@ export const GuestDisplayScreen: React.FC = () => {
               </div>
             )}
 
+            {/* 1-Tap Wedding Quote Presets + Randomize */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-zinc-300">
+                  Quick Wedding Quotes
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const currentText = cardState.customAttackDescription || '';
+                    const pool = WEDDING_QUICK_QUOTES.filter((q) => q.text !== currentText);
+                    const pick = pool[Math.floor(Math.random() * pool.length)] || WEDDING_QUICK_QUOTES[0];
+                    handleGuestUpdateCard({ customAttackDescription: pick.text });
+                    if (soundEnabled) playTone(880, 0.06);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-[#ffcb05]/70 text-[9px] text-amber-200 uppercase flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Shuffle className="w-3 h-3 shrink-0" />
+                  <span>Randomize</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {WEDDING_QUICK_QUOTES.map((q) => {
+                  const active = cardState.customAttackDescription === q.text;
+                  return (
+                    <button
+                      key={q.label}
+                      type="button"
+                      onClick={() => {
+                        handleGuestUpdateCard({ customAttackDescription: q.text });
+                        if (soundEnabled) playTone(740, 0.05);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl text-[9px] sm:text-[10px] border-2 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                          : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300'
+                      }`}
+                    >
+                      {q.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Custom Quote Textarea */}
             <div className="space-y-1.5">
               <label htmlFor="kiosk-card-quote" className="text-[10px] text-zinc-300 block">
@@ -2393,6 +2525,33 @@ export const GuestDisplayScreen: React.FC = () => {
                 Done
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* AUTO-RESET IDLE WARNING BANNER */}
+      {idleSecondsLeft !== null && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[60] px-4 w-full max-w-md pointer-events-auto">
+          <div className="bg-[#101626]/95 border-4 border-black outline-2 outline-[#ffcb05] rounded-2xl px-4 py-3 shadow-[6px_6px_0_#000] flex items-center justify-between gap-3">
+            <div className="text-left min-w-0">
+              <span className="block text-[9px] sm:text-[10px] text-[#ffcb05] uppercase">
+                Still there?
+              </span>
+              <span className="block text-[9px] sm:text-[10px] text-white mt-0.5">
+                Resetting in {idleSecondsLeft}s...
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                lastInteractionAtRef.current = Date.now();
+                setIdleSecondsLeft(null);
+                if (soundEnabled) playTone(880, 0.06);
+              }}
+              className="shrink-0 px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-[9px] sm:text-[10px] uppercase rounded-xl border-2 border-black shadow-[2px_2px_0_#000] cursor-pointer"
+            >
+              I&apos;m Here!
+            </button>
           </div>
         </div>
       )}
