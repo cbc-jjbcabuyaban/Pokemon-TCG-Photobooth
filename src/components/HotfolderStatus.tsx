@@ -4,7 +4,7 @@
  */
 
 import React, { useRef } from 'react';
-import { Monitor, ExternalLink } from 'lucide-react';
+import { Monitor, ExternalLink, LayoutGrid } from 'lucide-react';
 import { openSeparateGuestWindow } from '../utils/windowUtils';
 
 interface HotfolderStatusProps {
@@ -15,6 +15,8 @@ interface HotfolderStatusProps {
   onUploadFile: (file: File) => void;
   onOpenGuide: () => void;
   onOpenTemplateStudio?: () => void;
+  onOpenPrintLayoutStudio?: () => void;
+  printQueueWaitingCount?: number;
   onOpenGuestDisplayModal?: () => void;
   isGuestScreenConnected?: boolean;
   isSimulating: boolean;
@@ -27,6 +29,8 @@ export const HotfolderStatus: React.FC<HotfolderStatusProps> = ({
   onUploadFile,
   onOpenGuide,
   onOpenTemplateStudio,
+  onOpenPrintLayoutStudio,
+  printQueueWaitingCount = 0,
   onOpenGuestDisplayModal,
   isGuestScreenConnected,
   isSimulating
@@ -75,6 +79,21 @@ export const HotfolderStatus: React.FC<HotfolderStatusProps> = ({
               Layouts
             </button>
           )}
+          {onOpenPrintLayoutStudio && (
+            <button
+              type="button"
+              onClick={onOpenPrintLayoutStudio}
+              className="hover:text-amber-300 text-amber-400 font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5"
+            >
+              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+              <span>Print Layout</span>
+              {printQueueWaitingCount > 0 && (
+                <span className="min-w-5 h-5 px-1.5 rounded-full bg-amber-400 text-black text-[11px] font-extrabold flex items-center justify-center">
+                  {printQueueWaitingCount}
+                </span>
+              )}
+            </button>
+          )}
           <label className="flex items-center gap-1.5 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none">
             <input
               type="checkbox"
@@ -103,7 +122,22 @@ export const HotfolderStatus: React.FC<HotfolderStatusProps> = ({
 
         {/* Zone 3: Primary Display Action */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* Compact Import button on small screens */}
+          {/* Compact Import & Print Layout buttons on small screens */}
+          {onOpenPrintLayoutStudio && (
+            <button
+              type="button"
+              onClick={onOpenPrintLayoutStudio}
+              className="md:hidden h-9 px-3 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 text-xs font-semibold text-amber-300 whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5"
+            >
+              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+              <span>Print</span>
+              {printQueueWaitingCount > 0 && (
+                <span className="min-w-5 h-5 px-1.5 rounded-full bg-amber-400 text-black text-[11px] font-extrabold flex items-center justify-center">
+                  {printQueueWaitingCount}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}

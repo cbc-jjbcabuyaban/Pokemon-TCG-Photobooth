@@ -4,7 +4,8 @@
  */
 
 import React from 'react';
-import { Camera, FlipHorizontal, SlidersHorizontal, Video, VideoOff } from 'lucide-react';
+import { Camera, FlipHorizontal, Hand, SlidersHorizontal, Video, VideoOff } from 'lucide-react';
+import { GestureDetectionState } from '../utils/gestureCaptureEngine';
 
 interface LiveViewControlsProps {
   isLiveViewActive: boolean;
@@ -18,6 +19,9 @@ interface LiveViewControlsProps {
   onStartCountdown: (seconds?: number) => void;
   onInstantCapture: () => void;
   cameraError: string | null;
+  gestureCaptureEnabled?: boolean;
+  onToggleGestureCapture?: () => void;
+  gestureState?: GestureDetectionState;
 }
 
 export const LiveViewControls: React.FC<LiveViewControlsProps> = ({
@@ -31,7 +35,10 @@ export const LiveViewControls: React.FC<LiveViewControlsProps> = ({
   onSelectDevice,
   onStartCountdown,
   onInstantCapture,
-  cameraError
+  cameraError,
+  gestureCaptureEnabled = false,
+  onToggleGestureCapture,
+  gestureState
 }) => {
   return (
     <div className="w-full max-w-[400px] space-y-2.5">
@@ -108,7 +115,53 @@ export const LiveViewControls: React.FC<LiveViewControlsProps> = ({
             >
               5s
             </button>
+
+            {onToggleGestureCapture && (
+              <button
+                type="button"
+                disabled={countdownSeconds !== null}
+                onClick={onToggleGestureCapture}
+                className={`h-11 px-3 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                  gestureCaptureEnabled
+                    ? 'bg-cyan-500/15 border-cyan-400/60 text-cyan-200 hover:bg-cyan-500/25'
+                    : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                }`}
+                title="Hands-free gesture capture: hold Open Hand, Peace Sign, or Thumbs Up to start 3s countdown"
+              >
+                <Hand className="w-3.5 h-3.5 shrink-0" />
+                <span>{gestureCaptureEnabled ? 'Auto' : 'Hand'}</span>
+              </button>
+            )}
           </div>
+
+          {gestureCaptureEnabled && gestureState && (
+            <div className="rounded-xl bg-zinc-900/90 border border-cyan-500/30 px-3 py-2 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className={gestureState.activeGesture ? 'text-amber-300 font-semibold' : 'text-cyan-200'}>
+                  {gestureState.activeGesture
+                    ? `${gestureState.label} — Hold still to snap!`
+                    : gestureState.status === 'loading'
+                    ? '✋ Loading gesture sensor…'
+                    : gestureState.status === 'error'
+                    ? '✋ Gesture sensor offline'
+                    : '✋ Hands-Free ON: hold Open Hand, Peace, or Thumbs Up'}
+                </span>
+                {gestureState.activeGesture && (
+                  <span className="font-mono text-amber-300">
+                    {Math.round(gestureState.progress * 100)}%
+                  </span>
+                )}
+              </div>
+              {gestureState.activeGesture && (
+                <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                  <div
+                    className="h-full bg-amber-400 transition-[width] duration-100"
+                    style={{ width: `${Math.round(gestureState.progress * 100)}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
           {videoDevices.length > 1 && (
             <div className="flex items-center gap-2 text-xs text-zinc-400">

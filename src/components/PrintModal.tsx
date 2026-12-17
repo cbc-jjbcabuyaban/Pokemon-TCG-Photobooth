@@ -136,7 +136,76 @@ export const PrintModal: React.FC<PrintModalProps> = ({
   if (!isOpen) return null;
 
   const handlePrint = () => {
-    window.print();
+    const sheetCanvas = sheetCanvasRef.current;
+    const dataUrl = sheetCanvas ? sheetCanvas.toDataURL('image/png') : sheetDataUrl;
+    if (!dataUrl) return;
+
+    const pageSize =
+      cardState.printMode === 'single_4x6'
+        ? '4in 6in'
+        : cardState.printMode === 'gang_2up'
+        ? '6in 4in'
+        : '8.5in 11in';
+
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.style.visibility = 'hidden';
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc || !iframe.contentWindow) {
+      iframe.remove();
+      return;
+    }
+
+    doc.open();
+    doc.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>PokéBooth Print Sheet</title>
+  <style>
+    @page { size: ${pageSize}; margin: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #ffffff;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+      overflow: hidden;
+    }
+    img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  </style>
+</head>
+<body>
+  <img id="sheet" src="${dataUrl}" alt="PokéBooth Print Sheet" />
+</body>
+</html>`);
+    doc.close();
+
+    const cleanup = () => setTimeout(() => iframe.remove(), 1500);
+    const triggerPrint = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        cleanup();
+      }
+    };
+
+    const img = doc.getElementById('sheet') as HTMLImageElement | null;
+    if (img && !img.complete) {
+      img.onload = triggerPrint;
+      img.onerror = cleanup;
+    } else {
+      setTimeout(triggerPrint, 60);
+    }
   };
 
   const handleDownloadCardPng = () => {

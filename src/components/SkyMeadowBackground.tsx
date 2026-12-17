@@ -136,10 +136,10 @@ function makeCloudSprite(width: number, rand: () => number): HTMLCanvasElement {
  * They are full-resolution images moved with CSS transforms, so the art
  * is shown exactly as supplied and moves smoothly at the display's frame rate.
  * ------------------------------------------------------------- */
-const FLYER_BLUE_SRC = '/backgrounds/sky_flyer_blue.png'; // 175 x 94
-const FLYER_RED_SRC = '/backgrounds/sky_flyer_red.png'; // 143 x 74
-const FLYER_RED_SCALE = 143 / 175; // red's width relative to blue, as in the reference
-const FLYER_RED_OFFSET = { x: 122 / 175, y: -64 / 175 }; // red's position from blue, in blue widths
+const FLYER_PAIR_SRC = '/backgrounds/sky_flyer_pair.png?v=2'; // 24 frames x (152 x 136)
+const FLYER_FRAMES = 24;
+const FLYER_FPS = 12; // smooth 24-frame flying loop for the Latios & Latias pair
+const FLYER_PAIR_ASPECT = 152 / 136;
 
 /* -------------------------------------------------------------
  * GRASS PEEKERS: the four supplied sprites take turns popping up out of
@@ -163,6 +163,53 @@ const WALK_CELL_ASPECT = 159 / 143;
 const WALK_FPS = 7;
 const CUDDLE_FPS = 4.5;
 const CUDDLE_HOLD_DUR = 4.6; // s staying in the open area cuddling with hearts
+/** Random foreground Pokémon visitors — All 28 starters across Gen 1–9! */
+const WALK_VISITORS = [
+  // Gen 1 (20-frame: 6 walk-right + 8 emote + 6 walk-left)
+  { id: 'bulbasaur', src: '/backgrounds/walk_bulbasaur.png?v=3', walkFrames: 6, idleFrames: 8 },
+  { id: 'charmander', src: '/backgrounds/walk_charmander.png?v=3', walkFrames: 6, idleFrames: 8 },
+  { id: 'squirtle', src: '/backgrounds/walk_squirtle.png?v=3', walkFrames: 6, idleFrames: 8 },
+  { id: 'pikachu', src: '/backgrounds/walk_pikachu.png?v=3', walkFrames: 6, idleFrames: 8 },
+  // Gen 2
+  { id: 'chikorita', src: '/backgrounds/walk_chikorita.png?v=1', walkFrames: 2, idleFrames: 8 },
+  { id: 'cyndaquil', src: '/backgrounds/walk_cyndaquil.png?v=1', walkFrames: 2, idleFrames: 8 },
+  { id: 'totodile', src: '/backgrounds/walk_totodile.png?v=3', walkFrames: 6, idleFrames: 8 },
+  // Gen 3
+  { id: 'treecko', src: '/backgrounds/walk_treecko.png?v=3', walkFrames: 6, idleFrames: 8 },
+  { id: 'torchic', src: '/backgrounds/walk_torchic.png?v=2', walkFrames: 4, idleFrames: 8 },
+  { id: 'mudkip', src: '/backgrounds/walk_mudkip.png?v=2', walkFrames: 4, idleFrames: 8 },
+  // Gen 4
+  { id: 'turtwig', src: '/backgrounds/walk_turtwig.png?v=2', walkFrames: 4, idleFrames: 8 },
+  { id: 'chimchar', src: '/backgrounds/walk_chimchar.png?v=2', walkFrames: 4, idleFrames: 8 },
+  { id: 'piplup', src: '/backgrounds/walk_piplup.png?v=2', walkFrames: 4, idleFrames: 8 },
+  // Gen 5
+  { id: 'snivy', src: '/backgrounds/walk_snivy.png?v=2', walkFrames: 4, idleFrames: 8 },
+  { id: 'tepig', src: '/backgrounds/walk_tepig.png?v=2', walkFrames: 4, idleFrames: 8 },
+  { id: 'oshawott', src: '/backgrounds/walk_oshawott.png?v=2', walkFrames: 4, idleFrames: 8 },
+  // Gen 6
+  { id: 'chespin', src: '/backgrounds/walk_chespin.png?v=2', walkFrames: 4, idleFrames: 8 },
+  { id: 'fennekin', src: '/backgrounds/walk_fennekin.png?v=2', walkFrames: 4, idleFrames: 8 },
+  { id: 'froakie', src: '/backgrounds/walk_froakie.png?v=2', walkFrames: 4, idleFrames: 8 },
+  // Gen 7
+  { id: 'rowlet', src: '/backgrounds/walk_rowlet.png?v=3', walkFrames: 4, idleFrames: 8 },
+  { id: 'litten', src: '/backgrounds/walk_litten.png?v=4', walkFrames: 4, idleFrames: 8 },
+  { id: 'popplio', src: '/backgrounds/walk_popplio.png?v=3', walkFrames: 4, idleFrames: 8 },
+  // Gen 8
+  { id: 'grookey', src: '/backgrounds/walk_grookey.png?v=2', walkFrames: 4, idleFrames: 8 },
+  { id: 'scorbunny', src: '/backgrounds/walk_scorbunny.png?v=2', walkFrames: 4, idleFrames: 8 },
+  { id: 'sobble', src: '/backgrounds/walk_sobble.png?v=2', walkFrames: 4, idleFrames: 8 },
+  // Gen 9
+  { id: 'sprigatito', src: '/backgrounds/walk_sprigatito.png?v=2', walkFrames: 4, idleFrames: 8 },
+  { id: 'fuecoco', src: '/backgrounds/walk_fuecoco.png?v=2', walkFrames: 4, idleFrames: 8 },
+  { id: 'quaxly', src: '/backgrounds/walk_quaxly.png?v=2', walkFrames: 4, idleFrames: 8 }
+];
+const VISITOR_SLOTS = 3; // up to 3 simultaneous starters on showcase screen (2 on sides during photo capture)
+const VISITOR_CELL_ASPECT = 92 / 104;
+const VISITOR_WALK_FPS_2F = 5.5;
+const VISITOR_WALK_FPS_4F = 7.5;
+const VISITOR_WALK_FPS_6F = 8.5;
+const VISITOR_IDLE_FPS = 3.8;
+const VISITOR_HOLD_DUR = 4.6; // s playing through the 8 expressive celebration frames in the open meadow
 const TOTAL_PEEK_SLOTS = PEEKERS.length + 1; // 4 single grass peekers + 1 Leafeon & Mimikyu pair (alternates back peek & front visit)
 const PAIR_PEEK_INDEX = PEEKERS.length;
 const PEEK_RISE = 0.55; // s
@@ -272,10 +319,17 @@ function drawStaticScene(ctx: CanvasRenderingContext2D, w: number, h: number, ra
   }
 }
 
-export const SkyMeadowBackground: React.FC = memo(() => {
+interface SkyMeadowBackgroundProps {
+  /** When true (e.g. Start/Showcase screen with no card/camera active), Pokémon can also walk to the center meadow. */
+  allowCenterVisitors?: boolean;
+}
+
+export const SkyMeadowBackground: React.FC<SkyMeadowBackgroundProps> = memo(({ allowCenterVisitors = false }) => {
+  const allowCenterRef = useRef<boolean>(allowCenterVisitors);
+  allowCenterRef.current = allowCenterVisitors;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const blueRef = useRef<HTMLImageElement | null>(null);
-  const redRef = useRef<HTMLImageElement | null>(null);
+  const flyerBoxRef = useRef<HTMLDivElement | null>(null);
+  const flyerImgRef = useRef<HTMLImageElement | null>(null);
   const grassRef = useRef<HTMLCanvasElement | null>(null);
   const peekBoxRef = useRef<HTMLDivElement | null>(null);
   const peekRefs = useRef<Array<HTMLImageElement | null>>([]);
@@ -285,6 +339,8 @@ export const SkyMeadowBackground: React.FC = memo(() => {
   const walkRightImgRef = useRef<HTMLImageElement | null>(null);
   const cuddleImgRef = useRef<HTMLImageElement | null>(null);
   const walkLeftImgRef = useRef<HTMLImageElement | null>(null);
+  const visitorBoxRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const visitorSlotImgRefs = useRef<Array<HTMLImageElement | null>>([]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -304,43 +360,44 @@ export const SkyMeadowBackground: React.FC = memo(() => {
 
     let cssW = 0;
     let cssH = 0;
-    let flyerW = 160;
+    let flyerW = 240;
+    let flyerH = Math.round(flyerW / FLYER_PAIR_ASPECT);
     const flight: Flight = { active: false, start: 0, duration: 1, baseY: 0, next: lastTime / 1000 + 2 };
 
     const hideFlyers = () => {
-      for (const el of [blueRef.current, redRef.current]) if (el) el.style.visibility = 'hidden';
+      if (flyerBoxRef.current) flyerBoxRef.current.style.visibility = 'hidden';
     };
 
-    /** Moves the pair across the sky; called every animation frame for smooth motion. */
+    /** Moves the Latios & Latias pair across the sky and animates their 24-frame flying loop. */
     const flyFlyers = (t: number) => {
-      const blue = blueRef.current;
-      const red = redRef.current;
-      if (!blue || !red) return;
+      const box = flyerBoxRef.current;
+      if (!box) return;
       if (!flight.active) {
         if (t < flight.next) return hideFlyers();
         flight.active = true;
         flight.start = t;
-        const travel = cssW + 20 + flyerW * (1 + FLYER_RED_OFFSET.x) + 60;
+        const travel = cssW + 20 + flyerW + 60;
         flight.duration = travel / Math.max(60, cssW / 15); // about 15-18 s per crossing
-        flight.baseY = Math.max(flyerW * FLYER_RED_OFFSET.y * -1 + 96, cssH * (0.14 + Math.random() * 0.12));
+        flight.baseY = Math.max(48, cssH * (0.1 + Math.random() * 0.12));
       }
-      const p = (t - flight.start) / flight.duration;
+      const age = t - flight.start;
+      const p = age / flight.duration;
       if (p >= 1) {
         flight.active = false;
         flight.next = t + 5 + Math.random() * 6;
         return hideFlyers();
       }
+      const frame = Math.floor(age * FLYER_FPS) % FLYER_FRAMES;
+      if (flyerImgRef.current) {
+        flyerImgRef.current.style.transform = `translate3d(${-(frame * flyerW)}px, 0, 0)`;
+      }
       const startX = cssW + 20;
-      const endX = -flyerW * (1 + FLYER_RED_OFFSET.x) - 60;
+      const endX = -flyerW - 60;
       const x = startX + (endX - startX) * p;
       const wave = p * Math.PI * 2.4;
       const by = flight.baseY + p * cssH * 0.07 + Math.sin(wave) * cssH * 0.012;
-      blue.style.transform = `translate3d(${x.toFixed(1)}px, ${by.toFixed(1)}px, 0) rotate(${(Math.cos(wave) * 2).toFixed(2)}deg)`;
-      const rx = x + flyerW * FLYER_RED_OFFSET.x;
-      const ry = flight.baseY + flyerW * FLYER_RED_OFFSET.y + p * cssH * 0.07 + Math.sin(wave + 0.9) * cssH * 0.012;
-      red.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) rotate(${(Math.cos(wave + 0.9) * 2).toFixed(2)}deg)`;
-      blue.style.visibility = 'visible';
-      red.style.visibility = 'visible';
+      box.style.transform = `translate3d(${x.toFixed(1)}px, ${by.toFixed(1)}px, 0) rotate(${(Math.cos(wave) * 2).toFixed(2)}deg)`;
+      box.style.visibility = 'visible';
     };
 
     const grassCanvas = grassRef.current;
@@ -349,13 +406,203 @@ export const SkyMeadowBackground: React.FC = memo(() => {
     let peekBottom = 0; // css px: sprites stand on the bottom edge of the grass band
     let walkH = 175; // css px: foreground walking Mimikyu & Leafeon height
     let walkW = Math.round(walkH * WALK_CELL_ASPECT);
-    const peek: Peek = { index: 0, showing: false, start: 0, next: lastTime / 1000 + 1.5, x: 0, side: 0 };
+    let visitorH = 148; // css px: random foreground starter visitor height
+    let visitorW = Math.round(visitorH * VISITOR_CELL_ASPECT);
+    const peek: Peek = { index: PAIR_PEEK_INDEX, showing: false, start: 0, next: lastTime / 1000 + 0.8, x: 0, side: 0 };
     // Alternates Mimikyu & Leafeon between foreground 3-phase visit (in front) and grass peek (at the back)
     let nextPairIsFrontWalk = true;
     let currentPairIsFrontWalk = false;
     let walkSide: 0 | 1 = 0; // 0 = enter from left, 1 = enter from right
     let walkRestX = 48;
     let walkTravelDur = 2.4;
+
+    // Multiple simultaneous random foreground starter visitors (guaranteed non-overlapping with each other & Mimikyu/Leafeon)
+    const visitors = Array.from({ length: VISITOR_SLOTS }, (_, slotIdx) => ({
+      active: false,
+      index: (slotIdx * 2) % WALK_VISITORS.length,
+      lastIndex: -1,
+      side: (slotIdx % 2) as 0 | 1,
+      start: 0,
+      next: lastTime / 1000 + (slotIdx === 0 ? 0.9 + Math.random() * 0.9 : slotIdx === 1 ? 2.1 + Math.random() * 1.4 : 3.2 + Math.random() * 1.6),
+      restX: 48,
+      depthOffset: 0,
+      travelDur: 2.2
+    }));
+
+    const SPOT_GAP_PX = 24;
+
+    /** Collects horizontal intervals currently claimed by all active foreground sprites (Mimikyu/Leafeon + all starter slots). */
+    const getOccupiedRanges = (excludeId: string): Array<[number, number]> => {
+      const ranges: Array<[number, number]> = [];
+      if (excludeId !== 'pair' && peek.showing && peek.index === PAIR_PEEK_INDEX && currentPairIsFrontWalk) {
+        ranges.push([walkRestX - SPOT_GAP_PX, walkRestX + walkW + SPOT_GAP_PX]);
+      }
+      for (let i = 0; i < VISITOR_SLOTS; i++) {
+        if (excludeId === `visitor-${i}`) continue;
+        if (visitors[i].active) {
+          ranges.push([visitors[i].restX - SPOT_GAP_PX, visitors[i].restX + visitorW + SPOT_GAP_PX]);
+        }
+      }
+      return ranges;
+    };
+
+    /** Picks a non-overlapping horizontal resting spot across allowed meadow zones (includes center when camera/card is inactive). */
+    const pickNonOverlappingSpot = (
+      spriteW: number,
+      excludeId: string,
+      allowCenter: boolean
+    ): { x: number; side: 0 | 1 } | null => {
+      const occupied = getOccupiedRanges(excludeId);
+      const minEdge = 12;
+      const maxEdge = Math.max(minEdge, cssW - spriteW - 12);
+
+      const bands: Array<[number, number]> = [];
+      const leftMax = Math.max(minEdge, Math.min(maxEdge, cssW * 0.25 - spriteW));
+      const rightMin = Math.min(maxEdge, Math.max(minEdge, cssW * 0.75));
+      bands.push([minEdge, leftMax]);
+      bands.push([rightMin, maxEdge]);
+      if (allowCenter) {
+        const cMin = Math.max(minEdge, cssW * 0.27);
+        const cMax = Math.max(cMin, Math.min(maxEdge, cssW * 0.73 - spriteW));
+        bands.push([cMin, cMax]);
+      }
+
+      // Try up to 28 random candidates across shuffled zones
+      for (let attempt = 0; attempt < 28; attempt++) {
+        const band = bands[Math.floor(Math.random() * bands.length)];
+        const candX = Math.round(band[0] + Math.random() * Math.max(0, band[1] - band[0]));
+        const overlaps = occupied.some(([a, b]) => candX < b && candX + spriteW > a);
+        if (!overlaps) {
+          const center = candX + spriteW * 0.5;
+          const side: 0 | 1 = center < cssW * 0.5 ? 0 : 1;
+          return { x: candX, side };
+        }
+      }
+      return null;
+    };
+
+    const setVisitorSprite = (slotIdx: number, activeIdx: number, frame: number) => {
+      const imgEl = visitorSlotImgRefs.current[slotIdx];
+      const spec = WALK_VISITORS[activeIdx];
+      if (!imgEl || !spec) return;
+      const totalFrames = spec.walkFrames * 2 + spec.idleFrames;
+      if (imgEl.dataset.visitorId !== spec.id) {
+        imgEl.dataset.visitorId = spec.id;
+        imgEl.src = spec.src;
+      }
+      imgEl.style.width = `${visitorW * totalFrames}px`;
+      imgEl.style.height = `${visitorH}px`;
+      imgEl.style.visibility = 'visible';
+      imgEl.style.transform = `translate3d(${-(frame * visitorW)}px, 0, 0)`;
+    };
+
+    /** Up to 2-3 random Gen 1 & Gen 2 starter Pokémon visit simultaneously in non-overlapping spots (including center on the Start screen). */
+    const updateRandomVisitors = (t: number) => {
+      if (WALK_VISITORS.length === 0) return;
+      const allowCenter = allowCenterRef.current;
+
+      for (let slotIdx = 0; slotIdx < VISITOR_SLOTS; slotIdx++) {
+        const v = visitors[slotIdx];
+        const box = visitorBoxRefs.current[slotIdx];
+        if (!box) continue;
+
+        if (!v.active) {
+          // Slot 2 only activates on the wide-open Showcase/Start screen (when center meadow is available)
+          if (slotIdx >= 2 && !allowCenter) continue;
+          if (t < v.next) continue;
+
+          const spot = pickNonOverlappingSpot(visitorW, `visitor-${slotIdx}`, allowCenter);
+          if (!spot) {
+            v.next = t + 0.8;
+            continue;
+          }
+
+          v.active = true;
+          v.start = t;
+          v.restX = spot.x;
+          v.side = spot.side;
+          v.depthOffset = Math.round((Math.random() - 0.5) * 22);
+
+          // Exclude any Pokémon currently active in another slot and avoid immediate repeat
+          const otherActiveIds = new Set(
+            visitors.filter((_, j) => j !== slotIdx && visitors[j].active).map((o) => o.index)
+          );
+          const candidates = WALK_VISITORS.map((_, idx) => idx).filter(
+            (idx) => !otherActiveIds.has(idx) && idx !== v.lastIndex
+          );
+          const pool = candidates.length > 0
+            ? candidates
+            : WALK_VISITORS.map((_, idx) => idx).filter((idx) => !otherActiveIds.has(idx));
+          const chosen = pool[Math.floor(Math.random() * pool.length)] ?? 0;
+          v.index = chosen;
+          v.lastIndex = chosen;
+
+          const edgeX = v.side === 0 ? -visitorW - 12 : cssW + 12;
+          const dist = Math.abs(v.restX - edgeX);
+          v.travelDur = Math.max(1.5, Math.min(3.8, dist / 120));
+          box.style.visibility = 'visible';
+        }
+
+        const age = t - v.start;
+        const enterEnd = v.travelDur;
+        const holdEnd = enterEnd + VISITOR_HOLD_DUR;
+        const exitEnd = holdEnd + v.travelDur;
+
+        if (age >= exitEnd) {
+          box.style.visibility = 'hidden';
+          const imgEl = visitorSlotImgRefs.current[slotIdx];
+          if (imgEl) imgEl.style.visibility = 'hidden';
+          v.active = false;
+          v.next = t + 1.8 + Math.random() * 3.0;
+          continue;
+        }
+
+        const edgeX = v.side === 0 ? -visitorW - 12 : cssW + 12;
+        const baseY = Math.max(
+          cssH * 0.54,
+          Math.min(cssH - visitorH - 104, peekBottom - visitorH * 0.68 + v.depthOffset)
+        );
+
+        const spec = WALK_VISITORS[v.index] || WALK_VISITORS[0];
+        const walkFps =
+          spec.walkFrames >= 6
+            ? VISITOR_WALK_FPS_6F
+            : spec.walkFrames >= 4
+            ? VISITOR_WALK_FPS_4F
+            : VISITOR_WALK_FPS_2F;
+        const leftWalkOffset = spec.walkFrames + spec.idleFrames;
+
+        let x = v.restX;
+        let y = baseY;
+        let frame = spec.walkFrames;
+
+        if (age < enterEnd) {
+          const p = age / v.travelDur;
+          x = edgeX + (v.restX - edgeX) * p;
+          y = baseY - Math.abs(Math.sin(age * Math.PI * 3.2)) * 2.5;
+          const step = Math.floor(age * walkFps) % spec.walkFrames;
+          frame = v.side === 0 ? step : leftWalkOffset + step;
+        } else if (age < holdEnd) {
+          const holdAge = age - enterEnd;
+          x = v.restX;
+          y = baseY;
+          // Cycle through all 8 expressive emote/play frames
+          frame = spec.walkFrames + (Math.floor(holdAge * VISITOR_IDLE_FPS) % spec.idleFrames);
+        } else {
+          const exitAge = age - holdEnd;
+          const p = exitAge / v.travelDur;
+          x = v.restX + (edgeX - v.restX) * p;
+          y = baseY - Math.abs(Math.sin(exitAge * Math.PI * 3.2)) * 2.5;
+          const step = Math.floor(exitAge * walkFps) % spec.walkFrames;
+          frame = v.side === 0 ? leftWalkOffset + step : step; // reverse walk direction on exit
+        }
+
+        setVisitorSprite(slotIdx, v.index, frame);
+        box.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+        // 2.5D Y-sort: sprites standing lower on screen (larger footY) always render in front of higher/farther sprites
+        box.style.zIndex = String(Math.round(y + visitorH));
+      }
+    };
 
     const easeOutBack = (x: number) => 1 + 2.2 * Math.pow(x - 1, 3) + 1.2 * Math.pow(x - 1, 2);
 
@@ -396,20 +643,20 @@ export const SkyMeadowBackground: React.FC = memo(() => {
           currentPairIsFrontWalk = nextPairIsFrontWalk;
           nextPairIsFrontWalk = !nextPairIsFrontWalk;
           if (currentPairIsFrontWalk) {
-            // Rest in the open side meadow area clear of the centered card & bottom UI controls
-            const margin = Math.max(14, Math.min(cssW * 0.06, 84));
-            if (walkSide === 0) {
-              walkRestX = Math.max(12, Math.min(cssW * 0.22 - walkW * 0.5, margin));
-            } else {
-              walkRestX = Math.max(
-                cssW * 0.78 - walkW * 0.5,
-                cssW - walkW - margin
-              );
-              walkRestX = Math.min(cssW - walkW - 12, Math.max(12, walkRestX));
+            // Find a non-overlapping foreground spot (can also use center meadow on Start/Showcase screen)
+            const spot = pickNonOverlappingSpot(walkW, 'pair', allowCenterRef.current);
+            if (!spot) {
+              // Wait briefly if all foreground spots are momentarily occupied
+              peek.showing = false;
+              nextPairIsFrontWalk = true;
+              peek.next = t + 0.8;
+              return;
             }
+            walkRestX = spot.x;
+            walkSide = spot.side;
             const edgeX = walkSide === 0 ? -walkW - 12 : cssW + 12;
             const dist = Math.abs(walkRestX - edgeX);
-            walkTravelDur = Math.max(1.6, Math.min(3.2, dist / 120));
+            walkTravelDur = Math.max(1.6, Math.min(3.8, dist / 120));
             if (walkEl) walkEl.style.visibility = 'visible';
             if (pairEl) pairEl.style.visibility = 'hidden';
           } else {
@@ -455,10 +702,11 @@ export const SkyMeadowBackground: React.FC = memo(() => {
         }
 
         const edgeX = walkSide === 0 ? -walkW - 12 : cssW + 12;
-        // Sit on the meadow ground clear of the bottom UI buttons (~108px reserved at bottom)
+        // On Start screen (no bottom bar), sit comfortably in the foreground meadow; during active steps, stay clear above the bottom UI bar
+        const bottomClearance = allowCenterRef.current ? Math.max(24, cssH * 0.03) : 120;
         const baseY = Math.max(
           cssH * 0.52,
-          Math.min(cssH - walkH - 108, peekBottom - walkH * 0.72)
+          Math.min(cssH - walkH - bottomClearance, peekBottom - walkH * 0.65)
         );
 
         let x = walkRestX;
@@ -487,6 +735,8 @@ export const SkyMeadowBackground: React.FC = memo(() => {
 
         if (walkEl) {
           walkEl.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+          // 2.5D Y-sort by foot position so closer (lower) sprites naturally render in front of farther (higher) sprites
+          walkEl.style.zIndex = String(Math.round(y + walkH));
         }
         return;
       }
@@ -535,9 +785,16 @@ export const SkyMeadowBackground: React.FC = memo(() => {
       const rect = canvas.getBoundingClientRect();
       cssW = rect.width;
       cssH = rect.height;
-      flyerW = Math.round(Math.min(320, Math.max(150, cssW * 0.15)));
-      if (blueRef.current) blueRef.current.style.width = `${flyerW}px`;
-      if (redRef.current) redRef.current.style.width = `${Math.round(flyerW * FLYER_RED_SCALE)}px`;
+      flyerW = Math.round(Math.min(440, Math.max(210, cssW * 0.21)));
+      flyerH = Math.round(flyerW / FLYER_PAIR_ASPECT);
+      if (flyerBoxRef.current) {
+        flyerBoxRef.current.style.width = `${flyerW}px`;
+        flyerBoxRef.current.style.height = `${flyerH}px`;
+      }
+      if (flyerImgRef.current) {
+        flyerImgRef.current.style.width = `${flyerW * FLYER_FRAMES}px`;
+        flyerImgRef.current.style.height = `${flyerH}px`;
+      }
       // One art pixel = 3-6 screen pixels, so the scene stays chunky on any display
       const pixel = Math.min(6, Math.max(3, Math.round(rect.width / 420)));
       w = Math.max(80, Math.ceil(rect.width / pixel));
@@ -550,9 +807,9 @@ export const SkyMeadowBackground: React.FC = memo(() => {
         grassCanvas.height = h;
         gctx.imageSmoothingEnabled = false;
       }
-      // Peekers stand in the grass band; the box clips them at its bottom edge
+      // Peekers & foreground visitors scale proportionally up on large fullscreen TVs/monitors
       peekBottom = (Math.round(GRASS_END * h) / h) * cssH;
-      peekH = Math.round(Math.min(170, Math.max(90, cssH * 0.14)));
+      peekH = Math.round(Math.min(240, Math.max(95, cssH * 0.15)));
       if (peekBoxRef.current) peekBoxRef.current.style.height = `${peekBottom.toFixed(1)}px`;
       peekRefs.current.forEach((el) => {
         if (el) el.style.height = `${peekH}px`;
@@ -561,7 +818,7 @@ export const SkyMeadowBackground: React.FC = memo(() => {
         pairPeekRef.current.style.width = `${Math.round(peekH * 3.1)}px`;
         pairPeekRef.current.style.height = `${Math.round(peekH * 2.15)}px`;
       }
-      walkH = Math.round(Math.min(220, Math.max(120, peekH * 1.45)));
+      walkH = Math.round(Math.min(310, Math.max(125, peekH * 1.48)));
       walkW = Math.round(walkH * WALK_CELL_ASPECT);
       if (walkPairRef.current) {
         walkPairRef.current.style.width = `${walkW}px`;
@@ -573,6 +830,22 @@ export const SkyMeadowBackground: React.FC = memo(() => {
           imgEl.style.height = `${walkH}px`;
         }
       }
+      visitorH = Math.round(Math.min(250, Math.max(108, peekH * 1.22)));
+      visitorW = Math.round(visitorH * VISITOR_CELL_ASPECT);
+      visitorBoxRefs.current.forEach((box) => {
+        if (box) {
+          box.style.width = `${visitorW}px`;
+          box.style.height = `${visitorH}px`;
+        }
+      });
+      visitorSlotImgRefs.current.forEach((imgEl, slotIdx) => {
+        if (imgEl) {
+          const spec = WALK_VISITORS[visitors[slotIdx]?.index ?? 0];
+          const totalFrames = spec ? spec.walkFrames * 2 + spec.idleFrames : 12;
+          imgEl.style.width = `${visitorW * totalFrames}px`;
+          imgEl.style.height = `${visitorH}px`;
+        }
+      });
 
       const rand = mulberry32(20261129);
       staticLayer = document.createElement('canvas');
@@ -649,6 +922,7 @@ export const SkyMeadowBackground: React.FC = memo(() => {
     const loop = (now: number) => {
       flyFlyers(now / 1000);
       peekFromGrass(now / 1000);
+      updateRandomVisitors(now / 1000);
       // Pixel art only needs ~20 fps; keeps the guest screen light on the GPU
       if (now - lastDraw >= 50) {
         draw(now);
@@ -682,21 +956,21 @@ export const SkyMeadowBackground: React.FC = memo(() => {
         className="absolute inset-0 w-full h-full block"
         style={{ imageRendering: 'pixelated' }}
       />
-      {[
-        { ref: redRef, src: FLYER_RED_SRC },
-        { ref: blueRef, src: FLYER_BLUE_SRC }
-      ].map(({ ref, src }) => (
+      <div
+        ref={flyerBoxRef}
+        aria-hidden="true"
+        className="absolute left-0 top-0 overflow-hidden"
+        style={{ visibility: 'hidden', willChange: 'transform', transformOrigin: '50% 50%' }}
+      >
         <img
-          key={src}
-          ref={ref}
-          src={src}
+          ref={flyerImgRef}
+          src={FLYER_PAIR_SRC}
           alt=""
-          aria-hidden="true"
           draggable={false}
-          className="absolute left-0 top-0 h-auto max-w-none"
-          style={{ visibility: 'hidden', willChange: 'transform', transformOrigin: '50% 50%' }}
+          className="absolute left-0 top-0 block max-w-none"
+          style={{ willChange: 'transform' }}
         />
-      ))}
+      </div>
       <div ref={peekBoxRef} className="absolute left-0 top-0 w-full overflow-hidden">
         {PEEKERS.map((p, i) => (
           <img
@@ -765,8 +1039,30 @@ export const SkyMeadowBackground: React.FC = memo(() => {
         style={{ imageRendering: 'pixelated' }}
       />
       </div>
-      {/* Foreground Mimikyu & Leafeon 3-phase visit: entrance -> cuddle in open area -> exit */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden select-none z-20" aria-hidden="true">
+      {/* Unified 2.5D Y-sorted foreground layer (z-30): sprites lower on screen (closer) always render in front of higher (farther) sprites */}
+      <div className="fixed inset-0 pointer-events-none overflow-hidden select-none z-30" aria-hidden="true">
+        {Array.from({ length: VISITOR_SLOTS }, (_, slotIdx) => (
+          <div
+            key={`visitor-slot-${slotIdx}`}
+            ref={(el) => {
+              visitorBoxRefs.current[slotIdx] = el;
+            }}
+            className="absolute left-0 top-0 overflow-hidden"
+            style={{ visibility: 'hidden', willChange: 'transform' }}
+          >
+            <img
+              ref={(el) => {
+                visitorSlotImgRefs.current[slotIdx] = el;
+              }}
+              src={WALK_VISITORS[0].src}
+              alt=""
+              draggable={false}
+              className="absolute left-0 top-0 block max-w-none"
+              style={{ visibility: 'hidden', imageRendering: 'pixelated', willChange: 'transform' }}
+            />
+          </div>
+        ))}
+
         <div
           ref={walkPairRef}
           className="absolute left-0 top-0 overflow-hidden"

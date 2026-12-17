@@ -129,9 +129,27 @@ export interface CardState {
   pokemonEnergyType?: PokemonEnergyType; // Selectable Energy Type & card hue for the Basic Pokémon (basic_sv) layout
 }
 
+export type PrintQueueStatus = 'waiting' | 'printed' | 'claimed';
+
+export interface PrintQueueEntry {
+  id: string;
+  filename: string;
+  guestName: string;
+  sequenceNumber: string;
+  imageUrl: string;
+  copies: number;
+  remaining: number;
+  status: PrintQueueStatus;
+  createdAt: number;
+  printedAt?: number;
+  claimedAt?: number;
+}
+
 export interface RenderedCardRecord {
+  queueId?: string; // set when a sheet slot came from the print queue
   filename: string;
   filepath: string;
+  url?: string;
   guestName: string;
   templateId: TemplateId;
   timestamp: number;

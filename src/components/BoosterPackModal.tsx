@@ -3,11 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { CardState, CardTemplateConfig } from '../types/card';
 import { CARD_CORNER_RADIUS_CSS, CARD_WIDTH_PX, CARD_HEIGHT_PX } from '../utils/cardLogic';
 import { renderCardToCanvas } from '../utils/canvasRenderer';
-import { Sparkles, ArrowRight, X, ChevronRight } from 'lucide-react';
+import { Sparkles, ArrowRight, X, ChevronRight, ChevronLeft } from 'lucide-react';
 
 interface BoosterPackModalProps {
   isOpen: boolean;
@@ -22,89 +22,184 @@ interface BoosterPackModalProps {
 }
 
 type PackPhase = 'sealed' | 'burst' | 'revealed';
+type RipDirection = 'ltr' | 'rtl';
 
-/** Subtle foil crinkle tick while swiping across the tear seam */
+interface SparkParticle {
+  id: number;
+  leftPct: number;
+  dx: number;
+  dy: number;
+  size: number;
+  color: string;
+  dur: number;
+}
+
+/** Shared lazy AudioContext so rapid foil ticks never exceed Safari's context limit. */
+let sharedAudioCtx: AudioContext | null = null;
+function getAudioCtx(): AudioContext | null {
+  try {
+    if (!sharedAudioCtx) {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return null;
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+/** Tactile foil crinkle + rising tension pitch as the guest swipes across the tear seam */
 function playCrinkleTick(progress: number) {
   try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const len = Math.floor(ctx.sampleRate * 0.035);
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const len = Math.floor(ctx.sampleRate * 0.042);
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const ch = buf.getChannelData(0);
     for (let i = 0; i < len; i++) {
-      ch[i] = (Math.random() * 2 - 1) * (1 - i / len) * 0.3;
+      const env = Math.pow(1 - i / len, 1.4);
+      ch[i] = (Math.random() * 2 - 1) * env * (0.28 + progress * 0.22);
     }
     const src = ctx.createBufferSource();
     src.buffer = buf;
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1600 + progress * 2400, ctx.currentTime);
+    filter.Q.setValueAtTime(2.2, now);
+    filter.frequency.setValueAtTime(1500 + progress * 3200, now);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.28, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.035);
+    gain.gain.setValueAtTime(0.32, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.042);
     src.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
-    src.start();
+    src.start(now);
+
+    // Subtle rising shimmer harmonic as you approach the snap point
+    if (progress > 0.35) {
+      const osc = ctx.createOscillator();
+      const oGain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(660 + progress * 620, now);
+      oGain.gain.setValueAtTime(0.055, now);
+      oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      osc.connect(oGain);
+      oGain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.06);
+    }
   } catch {}
 }
 
-/** Crisp foil tear + shimmer burst when the rip completes */
+/** Crisp foil snap + upward crystalline shimmer when the rip completes */
 function playPackRipComplete() {
   try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const duration = 0.34;
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const duration = 0.36;
     const bufferSize = Math.floor(ctx.sampleRate * duration);
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {
       const env = Math.sin((i / bufferSize) * Math.PI);
-      data[i] = (Math.random() * 2 - 1) * env * 0.5;
+      data[i] = (Math.random() * 2 - 1) * env * 0.55;
     }
     const noise = ctx.createBufferSource();
     noise.buffer = buffer;
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1800, ctx.currentTime);
-    filter.frequency.exponentialRampToValueAtTime(4800, ctx.currentTime + duration);
+    filter.frequency.setValueAtTime(1900, now);
+    filter.frequency.exponentialRampToValueAtTime(5600, now + duration);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.48, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + duration);
+    gain.gain.setValueAtTime(0.5, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + duration);
     noise.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
-    noise.start();
+    noise.start(now);
+
+    // Sparkling crystalline sweep
+    [880, 1174.66, 1567.98].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      const t0 = now + 0.04 + idx * 0.055;
+      osc.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.14, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.26);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.26);
+    });
   } catch {}
 }
 
 function playPullFanfare() {
   try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
     const notes = [
-      { f: 587.33, t: 0, d: 0.1 },
-      { f: 783.99, t: 0.08, d: 0.1 },
-      { f: 987.77, t: 0.16, d: 0.12 },
-      { f: 1174.66, t: 0.26, d: 0.42 }
+      { f: 587.33, t: 0, d: 0.11 },
+      { f: 783.99, t: 0.08, d: 0.11 },
+      { f: 987.77, t: 0.16, d: 0.13 },
+      { f: 1174.66, t: 0.26, d: 0.48 },
+      { f: 1567.98, t: 0.31, d: 0.46 }
     ];
     notes.forEach(({ f, t, d }) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(f, ctx.currentTime + t);
-      gain.gain.setValueAtTime(0.24, ctx.currentTime + t);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + d);
+      osc.frequency.setValueAtTime(f, now + t);
+      gain.gain.setValueAtTime(0.2, now + t);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + t + d);
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start(ctx.currentTime + t);
-      osc.stop(ctx.currentTime + t + d);
+      osc.start(now + t);
+      osc.stop(now + t + d);
     });
   } catch {}
 }
+
+const SPARK_COLORS = ['#fde047', '#ffffff', '#38bdf8', '#f472b6', '#fbbf24'];
+
+/** Precomputed radial burst sparks emitted when the foil pack tears open */
+const BURST_SPARKS = Array.from({ length: 18 }, (_, i) => {
+  const angle = (i / 18) * Math.PI * 2 + (i % 2) * 0.14;
+  const dist = 78 + (i % 3) * 34;
+  return {
+    id: i,
+    dx: Math.round(Math.cos(angle) * dist),
+    dy: Math.round(Math.sin(angle) * dist) - 24,
+    size: i % 3 === 0 ? 11 : 7,
+    color: SPARK_COLORS[i % SPARK_COLORS.length],
+    dur: 0.55 + (i % 4) * 0.1
+  };
+});
+
+/** Crisp jagged foil tear SVG strip */
+const SerratedFoilEdge: React.FC<{ flip?: boolean; className?: string }> = ({
+  flip = false,
+  className = ''
+}) => (
+  <svg
+    viewBox="0 0 220 10"
+    preserveAspectRatio="none"
+    className={`w-full h-[8px] block pointer-events-none ${flip ? 'rotate-180' : ''} ${className}`}
+    aria-hidden="true"
+  >
+    <polygon
+      points="0,0 10,9 20,1 30,9 40,1 50,9 60,1 70,9 80,1 90,9 100,1 110,9 120,1 130,9 140,1 150,9 160,1 170,9 180,1 190,9 200,1 210,9 220,0 220,10 0,10"
+      fill="#e2e8f0"
+    />
+  </svg>
+);
 
 export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
   isOpen,
@@ -120,8 +215,11 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
   const [phase, setPhase] = useState<PackPhase>('sealed');
   const [pulledTemplate, setPulledTemplate] = useState<CardTemplateConfig | null>(null);
   const [ripProgress, setRipProgress] = useState<number>(0);
+  const [ripDir, setRipDir] = useState<RipDirection>('ltr');
   const [isDragging, setIsDragging] = useState<boolean>(false);
+  const [isAutoRipping, setIsAutoRipping] = useState<boolean>(false);
   const [showFlash, setShowFlash] = useState<boolean>(false);
+  const [liveSparks, setLiveSparks] = useState<SparkParticle[]>([]);
   const [tilt, setTilt] = useState<{ rx: number; ry: number; glareX: number; glareY: number }>({
     rx: 0,
     ry: 0,
@@ -131,9 +229,32 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
 
   const tearZoneRef = useRef<HTMLDivElement | null>(null);
   const dragStartXRef = useRef<number>(0);
+  const dragStartTimeRef = useRef<number>(0);
+  const dragDirRef = useRef<RipDirection>('ltr');
   const lastTickStepRef = useRef<number>(0);
+  const sparkIdRef = useRef<number>(1);
   const ripTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoRipRafRef = useRef<number | null>(null);
   const revealCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const spawnTearSparks = useCallback((progress: number, dir: RipDirection) => {
+    const leftPct = dir === 'ltr' ? Math.round(progress * 100) : Math.round((1 - progress) * 100);
+    const created: SparkParticle[] = Array.from({ length: 3 }, (_, idx) => {
+      const id = sparkIdRef.current++;
+      const spreadX = (dir === 'ltr' ? -1 : 1) * (18 + Math.random() * 44) + (Math.random() - 0.5) * 28;
+      const spreadY = -(18 + Math.random() * 48) + idx * 8;
+      return {
+        id,
+        leftPct,
+        dx: Math.round(spreadX),
+        dy: Math.round(spreadY),
+        size: 5 + Math.round(Math.random() * 5),
+        color: SPARK_COLORS[id % SPARK_COLORS.length],
+        dur: 0.36 + Math.random() * 0.22
+      };
+    });
+    setLiveSparks((prev) => [...prev.slice(-14), ...created]);
+  }, []);
 
   // Render the full revealed card (frame + placeholder art + all card text, energies, GX logo, event logo)
   useEffect(() => {
@@ -175,20 +296,30 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
       setPhase('sealed');
       setPulledTemplate(null);
       setRipProgress(0);
+      setRipDir('ltr');
       setIsDragging(false);
+      setIsAutoRipping(false);
       setShowFlash(false);
+      setLiveSparks([]);
       setTilt({ rx: 0, ry: 0, glareX: 50, glareY: 50 });
     }
     return () => {
       if (ripTimerRef.current) clearTimeout(ripTimerRef.current);
+      if (autoRipRafRef.current) cancelAnimationFrame(autoRipRafRef.current);
     };
   }, [isOpen]);
 
   if (!isOpen || templates.length === 0) return null;
 
-  const completeRip = () => {
+  const completeRip = (dir: RipDirection = dragDirRef.current) => {
     if (phase !== 'sealed') return;
+    if (autoRipRafRef.current) {
+      cancelAnimationFrame(autoRipRafRef.current);
+      autoRipRafRef.current = null;
+    }
     setIsDragging(false);
+    setIsAutoRipping(false);
+    setRipDir(dir);
     setRipProgress(1);
     setPhase('burst');
     if (soundEnabled) playPackRipComplete();
@@ -206,45 +337,96 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
       setPhase('revealed');
       setTilt({ rx: 0, ry: 0, glareX: 50, glareY: 50 });
       if (soundEnabled) playPullFanfare();
-      setTimeout(() => setShowFlash(false), 260);
-    }, 680);
+      setTimeout(() => setShowFlash(false), 280);
+    }, 840);
   };
 
-  // Interactive swipe-to-rip pointer handlers (works with touch on iPad/phone & mouse on Mac)
+  // Smooth animated rip when tapping the fallback button (so tapping still feels juicy!)
+  const handleTapAutoRip = () => {
+    if (phase !== 'sealed' || isAutoRipping) return;
+    setIsAutoRipping(true);
+    dragDirRef.current = 'ltr';
+    setRipDir('ltr');
+    lastTickStepRef.current = 0;
+    const start = performance.now();
+    const dur = 280;
+
+    const stepAnim = (now: number) => {
+      const p = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - p, 2);
+      setRipProgress(eased);
+      const tickStep = Math.floor(eased * 7);
+      if (tickStep > lastTickStepRef.current) {
+        lastTickStepRef.current = tickStep;
+        if (soundEnabled) playCrinkleTick(eased);
+        spawnTearSparks(eased, 'ltr');
+      }
+      if (p < 1) {
+        autoRipRafRef.current = requestAnimationFrame(stepAnim);
+      } else {
+        autoRipRafRef.current = null;
+        completeRip('ltr');
+      }
+    };
+    autoRipRafRef.current = requestAnimationFrame(stepAnim);
+  };
+
+  // Interactive bi-directional swipe-to-rip pointer handlers (touch + mouse)
   const handleTearPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (phase !== 'sealed') return;
+    if (phase !== 'sealed' || isAutoRipping) return;
     e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = tearZoneRef.current?.getBoundingClientRect();
+    const relX = rect ? (e.clientX - rect.left) / Math.max(1, rect.width) : 0;
+    const inferredDir: RipDirection = relX > 0.58 ? 'rtl' : 'ltr';
+    dragDirRef.current = inferredDir;
+    setRipDir(inferredDir);
     setIsDragging(true);
     dragStartXRef.current = e.clientX;
+    dragStartTimeRef.current = performance.now();
     lastTickStepRef.current = 0;
   };
 
   const handleTearPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isDragging || phase !== 'sealed') return;
     const rect = tearZoneRef.current?.getBoundingClientRect();
-    const span = Math.max(120, (rect?.width || 220) * 0.85);
-    const delta = Math.abs(e.clientX - dragStartXRef.current);
-    const nextProgress = Math.max(0, Math.min(1, delta / span));
-    setRipProgress(nextProgress);
+    const span = Math.max(110, (rect?.width || 220) * 0.78);
+    const signedDelta = e.clientX - dragStartXRef.current;
 
-    const step = Math.floor(nextProgress * 8);
-    if (step > lastTickStepRef.current && soundEnabled) {
-      lastTickStepRef.current = step;
-      playCrinkleTick(nextProgress);
+    // Auto-flip direction if guest grabbed the center and swiped left
+    if (ripProgress < 0.08 && Math.abs(signedDelta) > 10) {
+      const nextDir: RipDirection = signedDelta < 0 ? 'rtl' : 'ltr';
+      if (nextDir !== dragDirRef.current) {
+        dragDirRef.current = nextDir;
+        setRipDir(nextDir);
+      }
     }
 
-    if (nextProgress >= 0.68) {
-      completeRip();
+    const dirDelta = dragDirRef.current === 'ltr' ? signedDelta : -signedDelta;
+    const nextProgress = Math.max(0, Math.min(1, dirDelta / span));
+    setRipProgress(nextProgress);
+
+    const step = Math.floor(nextProgress * 9);
+    if (step > lastTickStepRef.current) {
+      lastTickStepRef.current = step;
+      if (soundEnabled) playCrinkleTick(nextProgress);
+      spawnTearSparks(nextProgress, dragDirRef.current);
+    }
+
+    if (nextProgress >= 0.72) {
+      completeRip(dragDirRef.current);
     }
   };
 
-  const handleTearPointerUp = () => {
+  const handleTearPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isDragging || phase !== 'sealed') return;
     setIsDragging(false);
-    if (ripProgress >= 0.62) {
-      completeRip();
+    const elapsed = Math.max(16, performance.now() - dragStartTimeRef.current);
+    const signedDelta = e.clientX - dragStartXRef.current;
+    const velocity = Math.abs(signedDelta) / elapsed; // px per ms
+    // Fast confident flick (> 0.65 px/ms) or > 52% swipe finishes the rip!
+    if (ripProgress >= 0.52 || (ripProgress >= 0.28 && velocity > 0.65)) {
+      completeRip(dragDirRef.current);
     } else {
-      // Snap smoothly back if not swiped far enough
       setRipProgress(0);
     }
   };
@@ -264,16 +446,29 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
 
   const reset3DTilt = () => setTilt({ rx: 0, ry: 0, glareX: 50, glareY: 50 });
 
+  // Tension micro-shake while pulling across the foil seam
+  const tearJitterX =
+    isDragging && ripProgress > 0.08 ? Math.sin(ripProgress * 55) * (1.2 + ripProgress * 2.4) : 0;
+  const tearJitterY =
+    isDragging && ripProgress > 0.08 ? Math.cos(ripProgress * 43) * (0.8 + ripProgress * 1.4) : 0;
+  const pullTiltDeg =
+    phase === 'sealed' && ripProgress > 0
+      ? (ripDir === 'ltr' ? 1 : -1) * ripProgress * 4.5
+      : 0;
+  const peelAngle = (ripDir === 'ltr' ? -1 : 1) * ripProgress * 22;
+  const peelLiftY = -ripProgress * 18;
+  const peelShiftX = (ripDir === 'ltr' ? 1 : -1) * ripProgress * 10;
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/82 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/84 backdrop-blur-md flex items-center justify-center p-4"
       onClick={() => {
-        if (phase === 'sealed' && !isDragging) onClose();
+        if (phase === 'sealed' && !isDragging && !isAutoRipping) onClose();
       }}
     >
       {/* Golden burst flash on reveal */}
       {showFlash && (
-        <div className="fixed inset-0 z-[60] bg-amber-100/90 pointer-events-none transition-opacity duration-200" />
+        <div className="fixed inset-0 z-[60] bg-amber-100/92 pointer-events-none transition-opacity duration-200" />
       )}
 
       <div
@@ -281,7 +476,7 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
         className="relative w-full max-w-md bg-[#0d121d]/96 border-4 border-black outline-2 outline-[#ffcb05] rounded-3xl shadow-[10px_10px_0_#000] p-5 sm:p-7 flex flex-col items-center text-center gap-4 overflow-hidden"
       >
         {/* Close button: only available before ripping the pack */}
-        {phase === 'sealed' && (
+        {phase === 'sealed' && !isAutoRipping && (
           <button
             type="button"
             onClick={onClose}
@@ -301,67 +496,122 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
               <p className="text-[9px] sm:text-[10px] text-sky-300 leading-relaxed">
                 {phase === 'burst'
                   ? 'OPENING YOUR CARD...'
+                  : ripProgress > 0.1
+                  ? 'KEEP SWIPING TO RIP!'
                   : 'Swipe across the top to rip open!'}
               </p>
             </div>
 
             {/* 3D Interactive Pack Stage */}
             <div
-              className="relative w-60 sm:w-64 h-[340px] sm:h-[380px] flex items-center justify-center"
-              style={{ perspective: '900px' }}
+              className="relative w-64 sm:w-72 h-[348px] sm:h-[388px] flex items-center justify-center"
+              style={{ perspective: '950px' }}
               onPointerMove={phase === 'sealed' && !isDragging ? handle3DTiltMove : undefined}
               onPointerLeave={reset3DTilt}
             >
-              {/* God-rays & Shockwave Ring during burst */}
+              {/* Burst FX: God-rays, vertical prismatic light beam, shockwave, radial sparks & emerging card */}
               {phase === 'burst' && (
                 <>
                   <div
-                    className="absolute inset-[-60px] rounded-full pointer-events-none animate-pack-god-rays z-10"
+                    className="absolute inset-[-70px] rounded-full pointer-events-none animate-pack-god-rays z-10"
                     style={{
                       background:
-                        'repeating-conic-gradient(from 0deg, rgba(255,203,5,0.65) 0deg 10deg, transparent 10deg 24deg)'
+                        'repeating-conic-gradient(from 0deg, rgba(255,203,5,0.72) 0deg 9deg, rgba(56,189,248,0.28) 9deg 14deg, transparent 14deg 24deg)'
                     }}
                   />
-                  <div className="absolute w-44 h-44 rounded-full border-4 border-amber-300 shadow-[0_0_40px_#fde047] pointer-events-none animate-pack-shockwave z-10" />
+                  {/* Vertical light beam erupting upward from the open pouch */}
+                  <div
+                    className="absolute left-1/2 bottom-16 w-40 h-80 rounded-full pointer-events-none animate-pack-light-beam z-20 blur-md"
+                    style={{
+                      transformOrigin: '50% 100%',
+                      background:
+                        'linear-gradient(0deg, rgba(255,255,255,0.95) 0%, rgba(253,224,71,0.85) 35%, rgba(56,189,248,0.5) 75%, transparent 100%)'
+                    }}
+                  />
+                  <div className="absolute w-44 h-44 rounded-full border-4 border-amber-300 shadow-[0_0_44px_#fde047] pointer-events-none animate-pack-shockwave z-20" />
+
+                  {/* Radial starlight burst sparks */}
+                  {BURST_SPARKS.map((sp) => (
+                    <div
+                      key={sp.id}
+                      className="absolute left-1/2 top-[34%] rounded-sm pointer-events-none animate-pack-spark z-40"
+                      style={{
+                        width: `${sp.size}px`,
+                        height: `${sp.size}px`,
+                        backgroundColor: sp.color,
+                        boxShadow: `0 0 12px ${sp.color}`,
+                        ['--spark-x' as string]: `${sp.dx}px`,
+                        ['--spark-y' as string]: `${sp.dy}px`,
+                        ['--spark-dur' as string]: `${sp.dur}s`
+                      }}
+                    />
+                  ))}
+
+                  {/* Glowing mystery card emerging upward from inside the pack */}
+                  <div
+                    className="absolute z-30 w-44 sm:w-48 aspect-[63/88] rounded-2xl border-2 border-amber-200 shadow-[0_0_42px_rgba(253,224,71,0.95)] pointer-events-none animate-pack-card-emerge flex items-center justify-center overflow-hidden"
+                    style={{
+                      background:
+                        'linear-gradient(135deg, #fef08a 0%, #ffffff 35%, #38bdf8 70%, #f472b6 100%)'
+                    }}
+                  >
+                    <Sparkles className="w-12 h-12 text-amber-500 drop-shadow-[0_0_12px_#fff]" />
+                  </div>
                 </>
               )}
 
               {/* The 3D Foil Pack */}
               <div
                 className={`relative w-52 sm:w-56 h-[320px] sm:h-[356px] select-none ${
-                  phase === 'sealed' && !isDragging ? 'animate-pack-float' : ''
+                  phase === 'sealed' && !isDragging && !isAutoRipping ? 'animate-pack-float' : ''
                 }`}
                 style={{
                   transform:
                     phase === 'sealed'
-                      ? `rotateX(${tilt.rx.toFixed(1)}deg) rotateY(${tilt.ry.toFixed(1)}deg)`
+                      ? `translate3d(${tearJitterX.toFixed(1)}px, ${tearJitterY.toFixed(1)}px, 0) rotateX(${tilt.rx.toFixed(1)}deg) rotateY(${tilt.ry.toFixed(1)}deg) rotateZ(${pullTiltDeg.toFixed(1)}deg)`
                       : undefined,
-                  transition: isDragging ? 'none' : 'transform 180ms ease-out',
+                  transition: isDragging || isAutoRipping ? 'none' : 'transform 180ms ease-out',
                   transformStyle: 'preserve-3d'
                 }}
               >
-                {/* TOP FOIL FLAP (peels back dynamically while swiping, then flies off on burst!) */}
+                {/* TOP FOIL FLAP (peels back dynamically along the swipe direction, then spirals off!) */}
                 <div
-                  className={`relative z-30 h-11 w-full rounded-t-xl border-x-4 border-t-4 border-black flex items-center justify-center overflow-hidden ${
-                    phase === 'burst' ? 'animate-pack-top-fly' : ''
+                  className={`relative z-30 w-full ${
+                    phase === 'burst'
+                      ? ripDir === 'ltr'
+                        ? 'animate-pack-top-fly-right'
+                        : 'animate-pack-top-fly-left'
+                      : ''
                   }`}
                   style={{
-                    background:
-                      'repeating-linear-gradient(90deg, #e2e8f0 0px, #cbd5e1 4px, #94a3b8 6px, #f8fafc 10px)',
-                    transformOrigin: 'right bottom',
+                    transformOrigin: ripDir === 'ltr' ? 'right bottom' : 'left bottom',
                     transform:
                       phase === 'sealed'
-                        ? `translateY(${(-ripProgress * 12).toFixed(1)}px) rotate(${(-ripProgress * 16).toFixed(1)}deg)`
+                        ? `translate3d(${peelShiftX.toFixed(1)}px, ${peelLiftY.toFixed(1)}px, 0) rotate(${peelAngle.toFixed(1)}deg)`
                         : undefined,
-                    transition: isDragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+                    transition: isDragging || isAutoRipping ? 'none' : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)'
                   }}
                 >
-                  <span className="text-[8px] text-slate-800 tracking-widest uppercase">
-                    POKÉBOOTH TCG
-                  </span>
+                  <div
+                    className="h-11 w-full rounded-t-xl border-x-4 border-t-4 border-black flex items-center justify-center overflow-hidden relative"
+                    style={{
+                      background:
+                        'repeating-linear-gradient(90deg, #e2e8f0 0px, #cbd5e1 4px, #94a3b8 6px, #f8fafc 10px)'
+                    }}
+                  >
+                    <span className="text-[8px] text-slate-800 tracking-widest uppercase">
+                      POKÉBOOTH TCG
+                    </span>
+                  </div>
+                  {/* Jagged foil underside revealed as it tears */}
+                  {(ripProgress > 0.04 || phase === 'burst') && (
+                    <div className="w-full -mt-[1px] opacity-95">
+                      <SerratedFoilEdge flip />
+                    </div>
+                  )}
                 </div>
 
-                {/* INTERACTIVE SWIPE-TO-RIP SEAM (Pokémon TCG Pocket glowing cut line) */}
+                {/* GENEROUS INTERACTIVE SWIPE-TO-RIP HIT ZONE (touch + mouse, left->right OR right->left) */}
                 {phase === 'sealed' && (
                   <div
                     ref={tearZoneRef}
@@ -370,39 +620,74 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
                     onPointerUp={handleTearPointerUp}
                     onPointerCancel={handleTearPointerUp}
                     style={{ touchAction: 'none' }}
-                    className="relative z-40 -my-3 h-10 w-[calc(100%+24px)] -ml-3 flex items-center cursor-grab active:cursor-grabbing"
+                    className="relative z-40 -my-8 h-20 w-[calc(100%+44px)] -ml-[22px] flex items-center cursor-grab active:cursor-grabbing"
                   >
-                    {/* Dashed cut guide */}
-                    <div className="w-full h-[3px] border-t-2 border-dashed border-sky-200/80 relative">
-                      {/* Glowing sliced energy trail following finger */}
+                    {/* Live spark particles popping off the tear tip */}
+                    {liveSparks.map((sp) => (
                       <div
-                        className="absolute left-0 -top-[3px] h-[6px] rounded-full bg-gradient-to-r from-amber-300 via-white to-sky-300 shadow-[0_0_14px_#38bdf8,0_0_24px_#facc15]"
-                        style={{ width: `${Math.round(ripProgress * 100)}%` }}
+                        key={sp.id}
+                        className="absolute top-1/2 rounded-sm pointer-events-none animate-pack-spark z-50"
+                        style={{
+                          left: `${sp.leftPct}%`,
+                          width: `${sp.size}px`,
+                          height: `${sp.size}px`,
+                          backgroundColor: sp.color,
+                          boxShadow: `0 0 10px ${sp.color}`,
+                          ['--spark-x' as string]: `${sp.dx}px`,
+                          ['--spark-y' as string]: `${sp.dy}px`,
+                          ['--spark-dur' as string]: `${sp.dur}s`
+                        }}
                       />
+                    ))}
+
+                    {/* Dashed cut guide + glowing sliced energy beam */}
+                    <div className="w-full px-3">
+                      <div className="w-full h-[3px] border-t-2 border-dashed border-sky-200/85 relative">
+                        <div
+                          className="absolute -top-[4px] h-[8px] rounded-full bg-gradient-to-r from-amber-300 via-white to-sky-300 shadow-[0_0_16px_#38bdf8,0_0_28px_#facc15]"
+                          style={{
+                            width: `${Math.round(ripProgress * 100)}%`,
+                            left: ripDir === 'ltr' ? 0 : undefined,
+                            right: ripDir === 'rtl' ? 0 : undefined
+                          }}
+                        />
+                      </div>
                     </div>
 
                     {/* Sliding Handle / Sparkle Indicator */}
                     <div
-                      className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-9 h-9 rounded-full bg-[#ffcb05] border-2 border-black shadow-[0_0_16px_rgba(255,203,5,0.9)] flex items-center justify-center text-black pointer-events-none ${
-                        !isDragging && ripProgress === 0 ? 'animate-swipe-guide' : ''
+                      className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-10 h-10 rounded-full bg-[#ffcb05] border-2 border-black shadow-[0_0_18px_rgba(255,203,5,0.95)] flex items-center justify-center text-black pointer-events-none ${
+                        !isDragging && !isAutoRipping && ripProgress === 0 ? 'animate-swipe-guide' : ''
                       }`}
                       style={{
-                        left: `${Math.max(8, Math.min(94, 8 + ripProgress * 86))}%`
+                        left:
+                          ripDir === 'ltr'
+                            ? `${Math.max(8, Math.min(92, 8 + ripProgress * 84))}%`
+                            : `${Math.max(8, Math.min(92, 92 - ripProgress * 84))}%`,
+                        transform: `translate(-50%, -50%) scale(${isDragging ? 1.14 : 1})`
                       }}
                     >
-                      <ChevronRight className="w-5 h-5 stroke-[3]" />
+                      {ripDir === 'ltr' ? (
+                        <ChevronRight className="w-5 h-5 stroke-[3]" />
+                      ) : (
+                        <ChevronLeft className="w-5 h-5 stroke-[3]" />
+                      )}
                     </div>
                   </div>
                 )}
 
-                {/* BRIGHT LIGHT GLOW PEEKING OUT OF THE OPEN SEAM */}
-                {(ripProgress > 0.05 || phase === 'burst') && (
+                {/* BRIGHT GOLDEN CARD EDGE & LIGHT PEEKING OUT OF THE UNZIPPED SEAM */}
+                {(ripProgress > 0.04 || phase === 'burst') && (
                   <div
-                    className="relative z-20 w-full rounded-sm pointer-events-none"
+                    className="relative z-20 mx-auto rounded-t-md pointer-events-none overflow-hidden"
                     style={{
-                      height: phase === 'burst' ? '14px' : `${Math.round(ripProgress * 10)}px`,
-                      background: 'linear-gradient(90deg, #38bdf8, #ffffff, #fde047, #ffffff, #38bdf8)',
-                      boxShadow: '0 0 24px #fde047, 0 0 42px #38bdf8'
+                      width: `${Math.min(96, 22 + ripProgress * 78)}%`,
+                      height: phase === 'burst' ? '18px' : `${Math.max(4, Math.round(ripProgress * 16))}px`,
+                      background:
+                        'linear-gradient(90deg, #38bdf8, #ffffff, #fde047, #ffffff, #f472b6, #38bdf8)',
+                      boxShadow: '0 0 26px #fde047, 0 0 46px #38bdf8',
+                      marginLeft: ripDir === 'ltr' ? '2%' : 'auto',
+                      marginRight: ripDir === 'rtl' ? '2%' : 'auto'
                     }}
                   />
                 )}
@@ -413,14 +698,23 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
                     className="relative z-10 w-full h-[238px] sm:h-[270px] border-x-4 border-black overflow-hidden flex flex-col items-center justify-between py-5 px-4 shadow-[0_14px_30px_rgba(0,0,0,0.65)]"
                     style={{
                       background:
-                        'linear-gradient(145deg, #1d4ed8 0%, #312e81 38%, #6d28d9 72%, #b45309 100%)'
+                        'linear-gradient(145deg, #1d4ed8 0%, #312e81 36%, #6d28d9 70%, #b45309 100%)'
                     }}
                   >
+                    {/* Continuous animated prismatic foil sheen */}
+                    <div
+                      className="absolute inset-y-0 w-24 pointer-events-none opacity-30 mix-blend-screen animate-pack-foil-sheen"
+                      style={{
+                        background:
+                          'linear-gradient(90deg, transparent, rgba(255,255,255,0.85), rgba(253,224,71,0.6), transparent)'
+                      }}
+                    />
+
                     {/* Dynamic 3D holographic glare following pointer */}
                     <div
                       className="absolute inset-0 pointer-events-none opacity-45 mix-blend-screen"
                       style={{
-                        background: `radial-gradient(circle at ${tilt.glareX}% ${tilt.glareY}%, rgba(255,255,255,0.65) 0%, rgba(56,189,248,0.28) 32%, transparent 68%)`
+                        background: `radial-gradient(circle at ${tilt.glareX}% ${tilt.glareY}%, rgba(255,255,255,0.7) 0%, rgba(56,189,248,0.32) 32%, transparent 68%)`
                       }}
                     />
 
@@ -434,7 +728,7 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
                     </div>
 
                     {/* Central Mystery Pokéball Emblem */}
-                    <div className="relative z-10 w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-[#ffcb05] bg-slate-950/60 shadow-[0_0_24px_rgba(255,203,5,0.5)] flex items-center justify-center">
+                    <div className="relative z-10 w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-[#ffcb05] bg-slate-950/60 shadow-[0_0_26px_rgba(255,203,5,0.55)] flex items-center justify-center">
                       <svg viewBox="0 0 32 32" className="w-16 h-16 sm:w-20 sm:h-20" fill="none">
                         <circle cx="16" cy="16" r="14.5" stroke="#ffcb05" strokeWidth="2" fill="#0f172a" />
                         <path d="M 2 16 A 14 14 0 0 1 30 16 Z" fill="#ef4444" />
@@ -469,15 +763,17 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
               </div>
             </div>
 
-            {/* Quick tap fallback button */}
+            {/* Quick tap fallback button (triggers smooth animated rip) */}
             <button
               type="button"
-              onClick={completeRip}
-              disabled={phase !== 'sealed'}
+              onClick={handleTapAutoRip}
+              disabled={phase !== 'sealed' || isAutoRipping}
               className="relative z-20 w-full h-12 sm:h-14 bg-[#ffcb05] hover:bg-amber-300 text-black text-[10px] sm:text-xs uppercase rounded-2xl border-4 border-black shadow-[4px_4px_0_#000] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
             >
               <Sparkles className="w-4 h-4 shrink-0" />
-              <span>{phase === 'burst' ? 'OPENING...' : 'SWIPE TOP OR TAP TO RIP!'}</span>
+              <span>
+                {phase === 'burst' || isAutoRipping ? 'RIPPING OPEN...' : 'SWIPE TOP OR TAP TO RIP!'}
+              </span>
             </button>
           </>
         ) : (
@@ -491,10 +787,10 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
               </span>
             </div>
 
-            {/* Revealed Full Card Preview with live 3D holographic tilt & foil glare */}
+            {/* Revealed Full Card Preview with live 3D holographic tilt & prismatic foil glare */}
             {pulledTemplate && (
               <div
-                style={{ perspective: '900px' }}
+                style={{ perspective: '950px' }}
                 onPointerMove={handle3DTiltMove}
                 onPointerLeave={reset3DTilt}
                 className="relative flex items-center justify-center py-1"
@@ -505,7 +801,7 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
                     transform: `rotateX(${tilt.rx.toFixed(1)}deg) rotateY(${tilt.ry.toFixed(1)}deg)`,
                     transition: 'transform 140ms ease-out'
                   }}
-                  className="relative w-52 sm:w-60 aspect-[63/88] overflow-hidden border-2 border-[#ffcb05] bg-slate-950 shadow-[0_0_36px_rgba(255,203,5,0.55)] animate-pack-card-rise flex items-center justify-center"
+                  className="relative w-52 sm:w-60 aspect-[63/88] overflow-hidden border-2 border-[#ffcb05] bg-slate-950 shadow-[0_0_38px_rgba(255,203,5,0.6)] animate-pack-card-rise flex items-center justify-center"
                 >
                   <canvas
                     ref={revealCanvasRef}
@@ -515,9 +811,9 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
                   />
                   {/* Interactive prismatic foil glare */}
                   <div
-                    className="absolute inset-0 pointer-events-none mix-blend-screen opacity-35"
+                    className="absolute inset-0 pointer-events-none mix-blend-screen opacity-40"
                     style={{
-                      background: `radial-gradient(circle at ${tilt.glareX}% ${tilt.glareY}%, rgba(255,255,255,0.75) 0%, rgba(255,203,5,0.3) 28%, rgba(56,189,248,0.25) 52%, transparent 72%)`
+                      background: `radial-gradient(circle at ${tilt.glareX}% ${tilt.glareY}%, rgba(255,255,255,0.82) 0%, rgba(255,203,5,0.34) 26%, rgba(56,189,248,0.28) 50%, rgba(244,114,182,0.22) 68%, transparent 80%)`
                     }}
                   />
                 </div>

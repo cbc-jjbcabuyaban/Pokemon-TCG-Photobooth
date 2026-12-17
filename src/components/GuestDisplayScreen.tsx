@@ -17,6 +17,7 @@ import { DynamicWeatherSystem, WeatherMode } from './DynamicWeatherSystem';
 import { BoosterPackModal } from './BoosterPackModal';
 import { VIRTUAL_BACKGROUNDS } from '../config/virtualBackgrounds';
 import { createCompositedSnapshot } from '../utils/chromaKeyEngine';
+import { useGestureCapture } from '../utils/gestureCaptureEngine';
 import {
   Camera,
   Maximize2,
@@ -44,7 +45,9 @@ import {
   ArrowLeft,
   Sparkles,
   BookOpen,
-  Shuffle
+  Shuffle,
+  Settings,
+  Hand
 } from 'lucide-react';
 
 type BgTheme = 'sky_meadow' | '8bit_overworld' | 'arena';
@@ -80,8 +83,26 @@ const IDLE_WARN_MS = 50_000;
 const IDLE_RESET_COUNTDOWN_S = 10;
 const KIOSK_MODE_KEY = 'pokebooth_display_kiosk';
 const TIMER_KEY = 'pokebooth_display_timer';
+const BURST_MODE_KEY = 'pokebooth_display_burst_mode';
+const BURST_SHOT_COUNT = 3;
 const TIMER_OPTIONS = [3, 5, 0] as const;
 type TimerOption = (typeof TIMER_OPTIONS)[number];
+
+interface BurstShot {
+  dataUrl: string;
+  uploadedUrl?: string;
+  uploadedFilename?: string;
+}
+
+function initialBurstMode(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const saved = localStorage.getItem(BURST_MODE_KEY);
+    if (saved === 'false') return false;
+    if (saved === 'true') return true;
+  } catch {}
+  return true;
+}
 
 function initialCameraMode(): CameraMode {
   if (typeof window === 'undefined') return 'front';
@@ -111,14 +132,14 @@ function initialKioskMode(): boolean {
 }
 
 function initialTimerSeconds(): TimerOption {
-  if (typeof window === 'undefined') return 3;
+  if (typeof window === 'undefined') return 5;
   try {
     const raw = localStorage.getItem(TIMER_KEY);
-    if (raw === null) return 3;
+    if (raw === null) return 5;
     const saved = Number(raw);
     if (saved === 0 || saved === 3 || saved === 5) return saved;
   } catch {}
-  return 3;
+  return 5;
 }
 const BG_THEMES: BgTheme[] = ['sky_meadow', '8bit_overworld', 'arena'];
 const BG_THEME_LABELS: Record<BgTheme, string> = { sky_meadow: 'SKY', '8bit_overworld': '8-BIT', arena: 'ARENA' };
@@ -229,6 +250,7 @@ export const GuestDisplayScreen: React.FC = () => {
     coupleNames: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_couple_names')) || 'Sarah & David Wedding',
     illusLine: (typeof window !== 'undefined' ? localStorage.getItem('pokebooth_illus_line') : null) ?? 'Illus. PokéBooth',
     footerDate: '',
+    eventLogoUrl: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_event_logo')) || null,
     photoUrl: null,
     photoFilename: null,
     photoTransform: { zoom: 1.0, panX: 0, panY: 0, rotation: 0 },
@@ -256,6 +278,19 @@ export const GuestDisplayScreen: React.FC = () => {
   const [timerSeconds, setTimerSeconds] = useState<TimerOption>(initialTimerSeconds);
   const timerSecondsRef = useRef<TimerOption>(timerSeconds);
   timerSecondsRef.current = timerSeconds;
+  const [burstMode, setBurstMode] = useState<boolean>(initialBurstMode);
+  const burstModeRef = useRef<boolean>(burstMode);
+  burstModeRef.current = burstMode;
+  const [burstShots, setBurstShots] = useState<BurstShot[]>([]);
+  const burstShotsRef = useRef<BurstShot[]>([]);
+  burstShotsRef.current = burstShots;
+  const [selectedBurstIndex, setSelectedBurstIndex] = useState<number>(0);
+  const [burstProgress, setBurstProgress] = useState<{ current: number; total: number } | null>(null);
+  const burstCancelRef = useRef<number>(0);
+  // Holds in-progress shots when Auto-Burst is disabled and guests trigger each of the 3 shots via hand gesture
+  const [gestureManualShots, setGestureManualShots] = useState<BurstShot[]>([]);
+  const gestureManualShotsRef = useRef<BurstShot[]>([]);
+  const syncPhotoRef = useRef<(url: string | null | undefined) => void>(() => {});
   const [isSavingCard, setIsSavingCard] = useState<boolean>(false);
   const [savedPhotoUrl, setSavedPhotoUrl] = useState<string | null>(null);
   const [idleSecondsLeft, setIdleSecondsLeft] = useState<number | null>(null);
@@ -295,6 +330,8 @@ export const GuestDisplayScreen: React.FC = () => {
   const [availableVideoDevices, setAvailableVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [isCameraMenuOpen, setIsCameraMenuOpen] = useState<boolean>(false);
   const cameraMenuRef = useRef<HTMLDivElement | null>(null);
+  const [isSettingsMenuOpen, setIsSettingsMenuOpen] = useState<boolean>(false);
+  const settingsMenuRef = useRef<HTMLDivElement | null>(null);
   const [cameraAttempt, setCameraAttempt] = useState(0);
   const [captureNotice, setCaptureNotice] = useState<string | null>(null);
   const [bgTheme, setBgTheme] = useState<BgTheme>('sky_meadow');
@@ -371,7 +408,7 @@ export const GuestDisplayScreen: React.FC = () => {
       ro.disconnect();
       window.removeEventListener('resize', updateDimensions);
     };
-  }, []);
+  }, [wizardStep]);
 
   // Controls stay visible at all times (no auto-hide when the cursor is idle)
   const handleMouseMove = useCallback(() => {
@@ -419,13 +456,291 @@ export const GuestDisplayScreen: React.FC = () => {
     });
   }, []);
 
+  const toggleBurstMode = useCallback(() => {
+    gestureManualShotsRef.current = [];
+    setGestureManualShots([]);
+    setBurstMode((prev) => {
+      const next = !prev;
+      burstModeRef.current = next;
+      try {
+        localStorage.setItem(BURST_MODE_KEY, String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  // Hands-free gesture capture (hold Open Hand / Peace Sign / Thumbs Up to auto-trigger snap)
+  const [gestureCaptureEnabled, setGestureCaptureEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('pokebooth_gesture_capture');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleGestureCapture = useCallback(() => {
+    setGestureCaptureEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('pokebooth_gesture_capture', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  /** Captures one snapshot frame from the active local camera or mirrored video stream. */
+  const captureActiveVideoFrame = useCallback((): string | null => {
+    const localVideo =
+      cameraModeRef.current !== 'off' &&
+      videoRef.current &&
+      videoRef.current.readyState >= 2 &&
+      videoRef.current.videoWidth > 0
+        ? videoRef.current
+        : null;
+    const mirrorVideo =
+      cameraModeRef.current === 'off' &&
+      mirrorVideoRef.current &&
+      mirrorVideoRef.current.readyState >= 2 &&
+      mirrorVideoRef.current.videoWidth > 0
+        ? mirrorVideoRef.current
+        : null;
+    const videoEl = localVideo || mirrorVideo;
+    if (!videoEl) return null;
+
+    const facing = localVideo
+      ? cameraModeRef.current === 'back'
+        ? 'back'
+        : 'front'
+      : mirrorFacingRef.current;
+    const shouldMirror = facing === 'front' && cardStateRef.current.isMirrorMode;
+    const vWidth = videoEl.videoWidth || 1280;
+    const vHeight = videoEl.videoHeight || 720;
+    const chroma = cardStateRef.current.chromaKey;
+
+    if (chroma?.enabled && chroma.mode !== 'off') {
+      const customImg =
+        chroma.backgroundId === 'custom' && chroma.customBackgroundUrl
+          ? (() => {
+              const im = new Image();
+              im.src = chroma.customBackgroundUrl!;
+              return im;
+            })()
+          : null;
+      return createCompositedSnapshot(videoEl, chroma, vWidth, vHeight, shouldMirror, customImg);
+    }
+
+    const snapCanvas = document.createElement('canvas');
+    snapCanvas.width = vWidth;
+    snapCanvas.height = vHeight;
+    const sCtx = snapCanvas.getContext('2d');
+    if (!sCtx) return null;
+    if (shouldMirror) {
+      sCtx.translate(vWidth, 0);
+      sCtx.scale(-1, 1);
+    }
+    sCtx.drawImage(videoEl, 0, 0, vWidth, vHeight);
+    return snapCanvas.toDataURL('image/png');
+  }, []);
+
+  const uploadAndSelectBurstShot = useCallback(
+    (index: number, shotsOverride?: BurstShot[]) => {
+      const shots = shotsOverride || burstShotsRef.current;
+      const shot = shots[index];
+      if (!shot) return;
+
+      const gen = ++captureGenRef.current;
+      dismissedPhotoUrlRef.current = null;
+      setSelectedBurstIndex(index);
+      syncPhotoRef.current(shot.uploadedUrl || shot.dataUrl);
+      setCardState((prev) => ({ ...prev, isLiveViewActive: false, countdownSeconds: null }));
+      cardDirtyRef.current = true;
+
+      if (shot.uploadedUrl && shot.uploadedFilename) {
+        broadcastDisplayMessage('GUEST_PHOTO_CAPTURED', {
+          photoUrl: shot.uploadedUrl,
+          filename: shot.uploadedFilename
+        });
+        return;
+      }
+
+      const safeGuest = (cardStateRef.current.guestName || 'Guest').replace(/[^a-zA-Z0-9]/g, '_') || 'Guest';
+      const filename = `GUEST_${Date.now()}_POSE${index + 1}_${safeGuest}.png`;
+
+      fetch('/api/photos/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename, dataUrl: shot.dataUrl })
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (captureGenRef.current !== gen) return;
+          const uploadedUrl = data?.photo?.url || shot.dataUrl;
+          const uploadedFilename = data?.photo?.filename || filename;
+          setBurstShots((prev) =>
+            prev.map((item, idx) =>
+              idx === index ? { ...item, uploadedUrl, uploadedFilename } : item
+            )
+          );
+          if (data?.photo?.url) {
+            syncPhotoRef.current(data.photo.url);
+          }
+          broadcastDisplayMessage('GUEST_PHOTO_CAPTURED', {
+            photoUrl: uploadedUrl,
+            filename: uploadedFilename
+          });
+        })
+        .catch(() => {
+          if (captureGenRef.current !== gen) return;
+          broadcastDisplayMessage('GUEST_PHOTO_CAPTURED', {
+            photoUrl: shot.dataUrl,
+            filename
+          });
+        });
+    },
+    []
+  );
+
+  const runBurstCapture = useCallback(async () => {
+    const token = ++burstCancelRef.current;
+    const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const captured: BurstShot[] = [];
+
+    setBurstShots([]);
+    setSelectedBurstIndex(0);
+    setCompletedCard(null);
+    savedPhotoUrlRef.current = null;
+    setSavedPhotoUrl(null);
+    syncPhotoRef.current(null);
+    setCardState((prev) => ({ ...prev, isLiveViewActive: true }));
+
+    for (let shotIdx = 0; shotIdx < BURST_SHOT_COUNT; shotIdx++) {
+      if (burstCancelRef.current !== token) return;
+      setBurstProgress({ current: shotIdx + 1, total: BURST_SHOT_COUNT });
+
+      // Give guests the full chosen countdown (5s by default) on EVERY shot so they can properly pose for each one
+      const startSecs: number = timerSecondsRef.current;
+      for (let s = startSecs; s >= 1; s--) {
+        if (burstCancelRef.current !== token) return;
+        setCardState((prev) => ({ ...prev, countdownSeconds: s }));
+        if (soundEnabled) playTone(s === 1 ? 880 : 620, 0.11);
+        await wait(1000);
+      }
+      if (burstCancelRef.current !== token) return;
+
+      // Show "CHEESE!" briefly, flash, shutter SFX, and snap the frame
+      setCardState((prev) => ({ ...prev, countdownSeconds: 0, isFlashing: true }));
+      if (soundEnabled) playShutter();
+      const frame = captureActiveVideoFrame();
+      if (frame) {
+        captured.push({ dataUrl: frame });
+      }
+      await wait(160);
+      if (burstCancelRef.current !== token) return;
+      setCardState((prev) => ({ ...prev, isFlashing: false }));
+
+      if (shotIdx < BURST_SHOT_COUNT - 1) {
+        // Brief breather before the next pose countdown
+        await wait(480);
+      }
+    }
+
+    if (burstCancelRef.current !== token) return;
+    setBurstProgress(null);
+    setCardState((prev) => ({ ...prev, countdownSeconds: null }));
+
+    if (captured.length > 0) {
+      setBurstShots(captured);
+      burstShotsRef.current = captured;
+      uploadAndSelectBurstShot(0, captured);
+    } else {
+      setCaptureNotice('No photo taken: the camera is not available on this screen.');
+      setTimeout(() => setCaptureNotice(null), 5000);
+    }
+  }, [captureActiveVideoFrame, soundEnabled, uploadAndSelectBurstShot]);
+
+  /** When Auto-Burst is disabled, captures 1 shot per hand gesture (or tap) until 3 shots are collected, then opens the 3-pose picker. */
+  const runSingleGestureShot = useCallback(async () => {
+    const token = ++burstCancelRef.current;
+    const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const currentShots = [...gestureManualShotsRef.current];
+    const shotNum = currentShots.length + 1;
+
+    setBurstProgress({ current: shotNum, total: BURST_SHOT_COUNT });
+    setCompletedCard(null);
+    savedPhotoUrlRef.current = null;
+    setSavedPhotoUrl(null);
+    syncPhotoRef.current(null);
+    setCardState((prev) => ({ ...prev, isLiveViewActive: true }));
+
+    const startSecs: number = timerSecondsRef.current;
+    for (let s = startSecs; s >= 1; s--) {
+      if (burstCancelRef.current !== token) return;
+      setCardState((prev) => ({ ...prev, countdownSeconds: s }));
+      if (soundEnabled) playTone(s === 1 ? 880 : 620, 0.11);
+      await wait(1000);
+    }
+    if (burstCancelRef.current !== token) return;
+
+    setCardState((prev) => ({ ...prev, countdownSeconds: 0, isFlashing: true }));
+    if (soundEnabled) playShutter();
+    const frame = captureActiveVideoFrame();
+    await wait(160);
+    if (burstCancelRef.current !== token) return;
+    setCardState((prev) => ({ ...prev, isFlashing: false, countdownSeconds: null }));
+    setBurstProgress(null);
+
+    if (!frame) {
+      setCaptureNotice('No photo taken: the camera is not available on this screen.');
+      setTimeout(() => setCaptureNotice(null), 5000);
+      return;
+    }
+
+    const updated = [...currentShots, { dataUrl: frame }];
+    if (updated.length >= BURST_SHOT_COUNT) {
+      gestureManualShotsRef.current = [];
+      setGestureManualShots([]);
+      setBurstShots(updated);
+      burstShotsRef.current = updated;
+      uploadAndSelectBurstShot(0, updated);
+    } else {
+      gestureManualShotsRef.current = updated;
+      setGestureManualShots(updated);
+    }
+  }, [captureActiveVideoFrame, soundEnabled, uploadAndSelectBurstShot]);
+
+  const finishGestureShotsEarly = useCallback(() => {
+    const collected = [...gestureManualShotsRef.current];
+    if (collected.length === 0) return;
+    gestureManualShotsRef.current = [];
+    setGestureManualShots([]);
+    setBurstShots(collected);
+    burstShotsRef.current = collected;
+    uploadAndSelectBurstShot(0, collected);
+  }, [uploadAndSelectBurstShot]);
+
   const triggerSnap = useCallback(() => {
     setIsLayoutPickerOpen(false);
     setIsCustomizeOpen(false);
+
+    const hasLiveVideo = Boolean(
+      (cameraModeRef.current !== 'off' && videoRef.current && videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0) ||
+        (cameraModeRef.current === 'off' && mirrorVideoRef.current && mirrorVideoRef.current.readyState >= 2 && mirrorVideoRef.current.videoWidth > 0)
+    );
+
+    if (hasLiveVideo) {
+      if (burstModeRef.current) {
+        runBurstCapture();
+      } else {
+        runSingleGestureShot();
+      }
+      return;
+    }
+
     broadcastDisplayMessage('GUEST_TRIGGER_SNAP', {
       countdownSeconds: timerSecondsRef.current
     });
-  }, []);
+  }, [runBurstCapture, runSingleGestureShot]);
 
   // Triple-tap the Pokéball emblem to unlock Kiosk Mode
   const handlePokeballTap = useCallback(() => {
@@ -528,13 +843,16 @@ export const GuestDisplayScreen: React.FC = () => {
     }
   }, [cardState.enablePackOpening, isPackModalOpen]);
 
-  // Close camera picker when clicking/tapping outside it
+  // Close camera or settings popover when clicking/tapping outside it
   useEffect(() => {
-    if (!isCameraMenuOpen) return;
+    if (!isCameraMenuOpen && !isSettingsMenuOpen) return;
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node | null;
-      if (cameraMenuRef.current && target && !cameraMenuRef.current.contains(target)) {
+      if (isCameraMenuOpen && cameraMenuRef.current && target && !cameraMenuRef.current.contains(target)) {
         setIsCameraMenuOpen(false);
+      }
+      if (isSettingsMenuOpen && settingsMenuRef.current && target && !settingsMenuRef.current.contains(target)) {
+        setIsSettingsMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
@@ -543,7 +861,7 @@ export const GuestDisplayScreen: React.FC = () => {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('touchstart', handlePointerDown);
     };
-  }, [isCameraMenuOpen]);
+  }, [isCameraMenuOpen, isSettingsMenuOpen]);
 
   // Close layout picker when clicking/tapping outside it
   useEffect(() => {
@@ -660,6 +978,7 @@ export const GuestDisplayScreen: React.FC = () => {
     };
     img.src = url;
   }, []);
+  syncPhotoRef.current = syncPhoto;
 
   // ---- Live camera mirror -----------------------------------------------------------
   // A screen with its camera on streams it to screens set to "camera off", which show it
@@ -1160,6 +1479,12 @@ export const GuestDisplayScreen: React.FC = () => {
   );
 
   const handleRetakePhoto = useCallback(() => {
+    burstCancelRef.current += 1;
+    setBurstProgress(null);
+    setBurstShots([]);
+    gestureManualShotsRef.current = [];
+    setGestureManualShots([]);
+    setSelectedBurstIndex(0);
     captureGenRef.current += 1;
     dismissedPhotoUrlRef.current = currentPhotoUrlRef.current;
     savedPhotoUrlRef.current = null;
@@ -1188,6 +1513,12 @@ export const GuestDisplayScreen: React.FC = () => {
   }, [soundEnabled]);
 
   const handleEnterCaptureStep = useCallback(() => {
+    burstCancelRef.current += 1;
+    setBurstProgress(null);
+    setBurstShots([]);
+    gestureManualShotsRef.current = [];
+    setGestureManualShots([]);
+    setSelectedBurstIndex(0);
     const hadUnsavedPhoto = Boolean(
       photoImageRef.current &&
         (!currentPhotoUrlRef.current || currentPhotoUrlRef.current !== savedPhotoUrlRef.current)
@@ -1215,6 +1546,12 @@ export const GuestDisplayScreen: React.FC = () => {
   }, [syncPhoto]);
 
   const handleStartNewGuest = useCallback(() => {
+    burstCancelRef.current += 1;
+    setBurstProgress(null);
+    setBurstShots([]);
+    gestureManualShotsRef.current = [];
+    setGestureManualShots([]);
+    setSelectedBurstIndex(0);
     if (celebrationTimeoutRef.current) {
       clearTimeout(celebrationTimeoutRef.current);
       celebrationTimeoutRef.current = null;
@@ -1292,9 +1629,33 @@ export const GuestDisplayScreen: React.FC = () => {
     photoImage &&
       (!currentPhotoUrlRef.current || currentPhotoUrlRef.current !== savedPhotoUrl) &&
       cardState.countdownSeconds === null &&
+      burstProgress === null &&
       !cardState.isFlashing &&
       !completedCard
   );
+
+  const isGestureCaptureActive = Boolean(
+    gestureCaptureEnabled &&
+      (wizardStep === 'capture' || wizardStep === 'off') &&
+      !isReviewingPhoto &&
+      cardState.countdownSeconds === null &&
+      burstProgress === null &&
+      !cardState.isFlashing &&
+      !completedCard &&
+      !isPackModalOpen &&
+      !isCustomizeOpen &&
+      !isLayoutPickerOpen
+  );
+
+  const gestureState = useGestureCapture({
+    enabled: gestureCaptureEnabled,
+    active: isGestureCaptureActive,
+    getVideoElement: () => (cameraModeRef.current === 'off' ? mirrorVideoRef.current : videoRef.current),
+    onTrigger: () => {
+      if (soundEnabled) playTone(988, 0.14);
+      triggerSnap();
+    }
+  });
 
   // Set when anything shown on the card changes, so the render loop redraws once
   const cardDirtyRef = useRef(true);
@@ -1388,7 +1749,7 @@ export const GuestDisplayScreen: React.FC = () => {
 
       {/* Background: animated pixel sky (default), 8-bit forest overworld, or arena */}
       {bgTheme === 'sky_meadow' ? (
-        <SkyMeadowBackground />
+        <SkyMeadowBackground allowCenterVisitors={wizardStep === 'welcome'} />
       ) : bgTheme === '8bit_overworld' ? (
         <>
           <PokemonEnvironmentBackground soundEnabled={soundEnabled} isPortrait={isPortrait} />
@@ -1398,135 +1759,213 @@ export const GuestDisplayScreen: React.FC = () => {
         <PokemonArenaBackground themeColor={currentTemplate.themeColor || '#ffcb05'} />
       )}
 
-      {/* TOP FLOATING BROADCAST HUD BAR */}
+      {/* TOP HEADER: Minimalist Pokéball Left · Centered Event Title & Step Pills · Compact Settings/Fullscreen Right */}
       <header
-        className={`w-full shrink-0 z-40 px-3 sm:px-6 py-2.5 sm:py-4 flex items-center justify-between transition-all duration-300 ${
+        className={`w-full shrink-0 z-40 px-3 sm:px-6 pt-2.5 sm:pt-3.5 pb-1 grid grid-cols-[1fr_auto_1fr] items-start gap-2 transition-all duration-300 ${
           showControls ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-4 pointer-events-none'
         }`}
       >
-        {/* Left: Event Brand & Guest Inscription (triple-tap Pokéball to unlock Kiosk Mode) */}
-        <div
+        {/* Left: Compact Pokéball Emblem (triple-tap unlocks Kiosk Mode) */}
+        <button
+          type="button"
           onClick={handlePokeballTap}
-          title={isKioskMode ? 'Kiosk Mode active (triple-tap to unlock)' : undefined}
-          className="flex items-center gap-2.5 sm:gap-4 bg-[#0d121d]/90 backdrop-blur-md px-3 sm:px-5 py-2 sm:py-2.5 rounded-2xl border-2 sm:border-3 border-[#ffcb05] shadow-[0_4px_12px_rgba(0,0,0,0.6)]"
+          title={isKioskMode ? 'Kiosk Mode active (triple-tap to unlock)' : 'PokéBooth Display'}
+          className={`justify-self-start shrink-0 rounded-2xl bg-[#0d121d]/85 backdrop-blur-md border-2 border-[#ffcb05]/85 shadow-[0_4px_12px_rgba(0,0,0,0.5)] flex items-center justify-center cursor-default transition-all ${
+            isFullscreen ? 'h-12 w-12 xl:h-14 xl:w-14' : 'h-9 w-9 sm:h-10 sm:w-10'
+          }`}
         >
-          <PokeballEmblem className="w-6 h-6 sm:w-8 sm:h-8" />
-          <div className="flex flex-col">
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] sm:text-xs text-amber-300 tracking-wider uppercase">
-                POKÉMON TCG
-              </span>
-              <span className="hidden sm:inline-block text-[9px] sm:text-[10px] bg-blue-600 text-white px-2 py-0.5 rounded border border-blue-400">
-                LV.100 GUEST
-              </span>
-            </div>
-            <span className="text-[10px] sm:text-xs md:text-sm text-white truncate max-w-[180px] sm:max-w-[340px] mt-1">
-              {cardState.guestName || 'Wedding Celebration'}
-            </span>
-          </div>
+          <PokeballEmblem className={isFullscreen ? 'w-7 h-7 xl:w-8 xl:h-8' : 'w-5 h-5 sm:w-6 sm:h-6'} />
+        </button>
+
+        {/* Center: Compact Wedding Logo / Banner + Step Progress Pills (Welcome hero renders centered in <main>) */}
+        <div className="justify-self-center flex flex-col items-center gap-2 sm:gap-2.5 min-w-0 max-w-[78vw]">
+          {wizardStep !== 'welcome' && (
+            cardState.eventLogoUrl ? (
+              <div className="flex flex-col items-center gap-1.5 sm:gap-2">
+                <img
+                  src={cardState.eventLogoUrl}
+                  alt={cardState.coupleNames || 'Wedding Logo'}
+                  draggable={false}
+                  className={`w-auto object-contain transition-all duration-300 drop-shadow-[0_6px_18px_rgba(0,0,0,0.45)] ${
+                    isFullscreen
+                      ? 'h-[clamp(56px,10.5vh,120px)] max-w-[68vw]'
+                      : 'h-[clamp(48px,9vh,92px)] max-w-[65vw]'
+                  }`}
+                />
+              </div>
+            ) : (cardState.coupleNames?.trim() || cardState.weddingDate?.trim()) && (
+              <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-x-3.5 gap-y-1 bg-[#0d121d]/94 backdrop-blur-md border-[3px] border-[#ffcb05] px-5 sm:px-9 py-2.5 sm:py-3.5 rounded-2xl shadow-[0_0_26px_rgba(255,203,5,0.28),0_8px_24px_rgba(0,0,0,0.65)]">
+                <div className="flex items-center gap-2.5 sm:gap-3">
+                  <span className="text-[#ffcb05] text-xs sm:text-base md:text-lg" aria-hidden="true">★</span>
+                  {cardState.coupleNames?.trim() && (
+                    <span className="text-sm sm:text-lg md:text-2xl lg:text-[26px] xl:text-3xl text-white tracking-wider text-center leading-tight drop-shadow-[0_2px_0_#000]">
+                      {cardState.coupleNames}
+                    </span>
+                  )}
+                  <span className="text-[#ffcb05] text-xs sm:text-base md:text-lg" aria-hidden="true">★</span>
+                </div>
+                {cardState.coupleNames?.trim() && cardState.weddingDate?.trim() && (
+                  <span className="hidden sm:inline text-amber-400/70 text-lg" aria-hidden="true">·</span>
+                )}
+                {cardState.weddingDate?.trim() && (
+                  <span className="text-[10px] sm:text-xs md:text-sm lg:text-base xl:text-lg text-amber-300 tracking-widest">
+                    {cardState.weddingDate}
+                  </span>
+                )}
+              </div>
+            )
+          )}
+
+          {(wizardStep === 'layout' || wizardStep === 'customize' || wizardStep === 'capture') && (() => {
+            const activeIdx =
+              wizardStep === 'layout'
+                ? 0
+                : wizardStep === 'customize'
+                ? 1
+                : isReviewingPhoto
+                ? 3
+                : 2;
+            const steps = [
+              { id: 'layout' as const, label: '1.CARD', canClick: !isLayoutLockedByPack },
+              { id: 'customize' as const, label: '2.NAME', canClick: !currentTemplate.hideTextOverlay },
+              { id: 'capture' as const, label: '3.PHOTO', canClick: true },
+              { id: 'review' as const, label: '4.SAVE', canClick: false }
+            ];
+            return (
+              <div
+                className={`flex items-center bg-[#0d121d]/85 backdrop-blur-md border border-white/20 rounded-xl shadow-[0_4px_14px_rgba(0,0,0,0.45)] ${
+                  isFullscreen ? 'gap-2 px-3.5 py-1.5' : 'gap-1 sm:gap-1.5 px-2 sm:px-3 py-1'
+                }`}
+              >
+                {steps.map((s, idx) => {
+                  const isCurrent = idx === activeIdx;
+                  const isDone = idx < activeIdx;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      disabled={!s.canClick || s.id === 'review'}
+                      onClick={() => {
+                        if (s.id === 'capture') {
+                          handleEnterCaptureStep();
+                        } else if (s.id === 'layout' || s.id === 'customize') {
+                          setWizardStep(s.id);
+                        }
+                      }}
+                      className={`rounded-lg tracking-wide transition-colors ${
+                        isFullscreen
+                          ? 'px-3 py-1 text-[10px] sm:text-xs xl:text-sm'
+                          : 'px-2 sm:px-2.5 py-0.5 text-[8px] sm:text-[9px]'
+                      } ${
+                        isCurrent
+                          ? 'bg-[#ffcb05] text-black shadow-[2px_2px_0_#000]'
+                          : isDone
+                          ? 'bg-emerald-600/80 text-white cursor-pointer hover:bg-emerald-500'
+                          : 'bg-white/5 text-zinc-400'
+                      } ${s.canClick && s.id !== 'review' ? 'cursor-pointer' : 'cursor-default'}`}
+                    >
+                      {s.label}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
 
-        {/* Right: Broadcast Link Status & System Controls (compact Unlock button when locked in Kiosk Mode) */}
+        {/* Right: Minimalist Settings Gear Popover + Fullscreen Icon (or compact Unlock in Kiosk Mode) */}
         {isKioskMode ? (
           <button
             type="button"
             onClick={() => toggleKioskMode(false)}
-            className="h-9 sm:h-10 px-3 rounded-2xl bg-[#0d121d]/80 hover:bg-[#161e30] backdrop-blur-md border-2 border-white/20 hover:border-amber-400/70 flex items-center gap-1.5 transition-colors cursor-pointer text-zinc-300 hover:text-amber-300 shadow-[0_4px_12px_rgba(0,0,0,0.5)]"
+            className="justify-self-end h-9 sm:h-10 px-2.5 rounded-2xl bg-[#0d121d]/75 hover:bg-[#161e30] backdrop-blur-md border-2 border-white/20 hover:border-amber-400/70 flex items-center gap-1.5 transition-colors cursor-pointer text-zinc-300 hover:text-amber-300 shadow-[0_4px_12px_rgba(0,0,0,0.45)] shrink-0"
             title="Unlock Kiosk Mode (or press Shift+K / triple-tap Pokéball)"
           >
-            <Unlock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300" />
-            <span className="text-[9px] sm:text-[10px]">UNLOCK</span>
+            <Unlock className="w-3.5 h-3.5 text-amber-300" />
+            <span className="hidden sm:inline text-[8px]">UNLOCK</span>
           </button>
         ) : (
-        <div className="flex items-center gap-2 sm:gap-2.5 bg-[#0d121d]/90 backdrop-blur-md px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-2xl border-2 border-white/20 shadow-[0_4px_12px_rgba(0,0,0,0.6)]">
-          {/* Wireless Link Indicator */}
-          <div
-            className="flex items-center gap-1.5 sm:gap-2 px-2 py-1 rounded-lg bg-black/50 text-[10px] sm:text-xs"
-            title={isSynced ? 'Synced with Booth Console' : 'Searching for Booth Signal'}
-          >
-            <Radio className={`w-3.5 h-3.5 ${isSynced ? 'text-emerald-400 animate-pulse' : 'text-amber-400'}`} />
-            <span className="hidden sm:inline text-zinc-300 text-[9px] sm:text-[10px]">
-              {isSynced ? 'SYNCED' : 'SEARCH'}
-            </span>
-            <span className={`w-2 h-2 rounded-full ${isSynced ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-amber-400'}`} />
-          </div>
-
-          {/* Weather Effect Toggle (Petals -> Leaves -> Rain -> Clouds), only for the 8-bit forest */}
-          {bgTheme === '8bit_overworld' && (
-          <button
-            type="button"
-            onClick={() => {
-              const modes: WeatherMode[] = ['petals', 'leaves', 'clouds', 'rain'];
-              const nextIdx = (modes.indexOf(weatherMode) + 1) % modes.length;
-              setWeatherMode(modes[nextIdx]);
-            }}
-            className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-xl bg-emerald-900/80 hover:bg-emerald-800 border-2 border-emerald-400/80 flex items-center gap-1.5 transition-colors cursor-pointer text-emerald-200 shadow"
-            title={`Weather Effect: ${weatherMode.toUpperCase()} (Click to toggle)`}
-          >
-            <CloudSun className="w-3.5 h-3.5 text-emerald-300" />
-            <span className="hidden xl:inline text-[9px] uppercase">
-              {weatherMode}
-            </span>
-          </button>
-          )}
-
-          {/* Camera & Lens Picker for this screen (Front / Back / Off + all detected phone lenses) */}
-          <div ref={cameraMenuRef} className="relative">
+          <div ref={settingsMenuRef} className="justify-self-end relative flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => setIsCameraMenuOpen((prev) => !prev)}
+              onClick={() => setIsSettingsMenuOpen((prev) => !prev)}
               aria-haspopup="menu"
-              aria-expanded={isCameraMenuOpen}
-              className={`h-8 sm:h-9 px-2 sm:px-3 rounded-xl border-2 flex items-center gap-1.5 transition-colors cursor-pointer shadow ${
-                cameraMode === 'off'
-                  ? 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-500 text-zinc-300'
-                  : 'bg-sky-900/80 hover:bg-sky-800 border-sky-400 text-sky-100'
+              aria-expanded={isSettingsMenuOpen}
+              className={`relative rounded-2xl bg-[#0d121d]/85 hover:bg-[#161e30] backdrop-blur-md border-2 border-white/20 hover:border-[#ffcb05] flex items-center justify-center text-zinc-200 hover:text-amber-300 transition-all cursor-pointer shadow-[0_4px_12px_rgba(0,0,0,0.5)] ${
+                isFullscreen ? 'h-12 w-12 xl:h-14 xl:w-14' : 'h-9 w-9 sm:h-10 sm:w-10'
               }`}
-              title="Choose camera lens or Mirror Mode"
+              title="Booth Display Settings (Camera, Theme, Sound, Guide, Kiosk)"
             >
-              {cameraMode === 'off' ? <CameraOff className="w-3.5 h-3.5" /> : <SwitchCamera className="w-3.5 h-3.5" />}
-              <span className="text-[9px] sm:text-[10px] max-w-[90px] truncate">
-                {selectedCameraDeviceId
-                  ? (availableVideoDevices.find((d) => d.deviceId === selectedCameraDeviceId)?.label || CAMERA_MODE_LABELS[cameraMode])
-                  : CAMERA_MODE_LABELS[cameraMode]}
-              </span>
+              <Settings className={isFullscreen ? 'w-5 h-5 xl:w-6 xl:h-6' : 'w-4 h-4'} />
+              <span
+                className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border border-black ${
+                  isSynced ? 'bg-emerald-400 shadow-[0_0_6px_#34d399]' : 'bg-amber-400'
+                }`}
+              />
             </button>
 
-            {isCameraMenuOpen && (
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className={`rounded-2xl bg-[#0d121d]/85 hover:bg-amber-400 backdrop-blur-md border-2 border-amber-400/70 text-amber-300 hover:text-black flex items-center justify-center transition-all cursor-pointer shadow-[0_4px_12px_rgba(0,0,0,0.5)] ${
+                isFullscreen ? 'h-12 w-12 xl:h-14 xl:w-14' : 'h-9 w-9 sm:h-10 sm:w-10'
+              }`}
+              title={isFullscreen ? 'Exit Fullscreen (F)' : 'Enter Fullscreen (F)'}
+              aria-label="Toggle Fullscreen"
+            >
+              {isFullscreen ? (
+                <Minimize2 className={isFullscreen ? 'w-5 h-5 xl:w-6 xl:h-6' : 'w-4 h-4'} />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
+
+            {isSettingsMenuOpen && (
               <div
                 role="menu"
-                aria-label="Select camera"
-                className="absolute right-0 top-full mt-2 w-64 sm:w-72 max-w-[90vw] bg-[#0d121d]/96 backdrop-blur-md border-2 border-[#ffcb05] rounded-2xl shadow-[0_12px_30px_rgba(0,0,0,0.8)] p-2.5 z-50 space-y-2"
+                aria-label="Display settings"
+                className="absolute right-0 top-full mt-2 w-72 max-w-[90vw] bg-[#0d121d]/96 backdrop-blur-md border-2 border-[#ffcb05] rounded-2xl shadow-[0_14px_34px_rgba(0,0,0,0.85)] p-3 z-50 space-y-3"
               >
-                <span className="block text-[9px] text-amber-300 uppercase px-1.5">
-                  Camera Mode
-                </span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {CAMERA_MODES.map((m) => {
-                    const active = cameraMode === m && !selectedCameraDeviceId;
-                    return (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => selectCameraMode(m, null)}
-                        className={`py-2 px-1.5 rounded-xl border-2 text-[8px] sm:text-[9px] uppercase cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-sky-600 border-sky-300 text-white'
-                            : 'bg-white/5 hover:bg-white/10 border-white/15 text-zinc-300'
-                        }`}
-                      >
-                        {CAMERA_MODE_LABELS[m]}
-                      </button>
-                    );
-                  })}
+                {/* Sync Status Row */}
+                <div className="flex items-center justify-between px-1 pb-2 border-b border-white/15">
+                  <span className="text-[9px] text-amber-300 uppercase">Booth Settings</span>
+                  <span className="flex items-center gap-1.5 text-[8px] text-zinc-300">
+                    <Radio className={`w-3 h-3 ${isSynced ? 'text-emerald-400' : 'text-amber-400'}`} />
+                    {isSynced ? 'SYNCED' : 'SEARCHING'}
+                  </span>
                 </div>
 
+                {/* Camera Mode */}
+                <div className="space-y-1.5">
+                  <span className="block text-[8px] text-sky-300 uppercase px-1">Camera Mode</span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {CAMERA_MODES.map((m) => {
+                      const active = cameraMode === m && !selectedCameraDeviceId;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => selectCameraMode(m, null)}
+                          className={`py-2 px-1.5 rounded-xl border-2 text-[8px] uppercase cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-sky-600 border-sky-300 text-white'
+                              : 'bg-white/5 hover:bg-white/10 border-white/15 text-zinc-300'
+                          }`}
+                        >
+                          {CAMERA_MODE_LABELS[m]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Specific Camera Lenses */}
                 {availableVideoDevices.length > 0 && (
-                  <div className="pt-2 border-t border-white/15 space-y-1.5">
-                    <span className="block text-[9px] text-sky-300 uppercase px-1.5">
-                      Available Cameras ({availableVideoDevices.length})
+                  <div className="space-y-1">
+                    <span className="block text-[8px] text-zinc-400 uppercase px-1">
+                      Cameras ({availableVideoDevices.length})
                     </span>
-                    <div className="flex flex-col gap-1 max-h-52 overflow-y-auto pr-0.5">
+                    <div className="flex flex-col gap-1 max-h-36 overflow-y-auto pr-0.5">
                       {availableVideoDevices.map((dev, idx) => {
                         const isSelected = cameraMode !== 'off' && selectedCameraDeviceId === dev.deviceId;
                         const label = dev.label || `Camera ${idx + 1}`;
@@ -1538,195 +1977,198 @@ export const GuestDisplayScreen: React.FC = () => {
                             key={dev.deviceId || idx}
                             type="button"
                             onClick={() => selectCameraMode(inferredMode, dev.deviceId)}
-                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-left text-[8px] sm:text-[9px] leading-relaxed cursor-pointer transition-colors ${
+                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-left text-[8px] leading-relaxed cursor-pointer transition-colors ${
                               isSelected
                                 ? 'bg-amber-400/20 border-[#ffcb05] text-white'
                                 : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-200'
                             }`}
                           >
                             <span className="truncate">{label}</span>
-                            {isSelected && <Check className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                            {isSelected && <Check className="w-3 h-3 text-amber-300 shrink-0" />}
                           </button>
                         );
                       })}
                     </div>
                   </div>
                 )}
+
+                {/* Quick Toggles Grid */}
+                <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-white/15">
+                  <button
+                    type="button"
+                    onClick={() => setBgTheme((prev) => BG_THEMES[(BG_THEMES.indexOf(prev) + 1) % BG_THEMES.length])}
+                    className="py-2 px-2.5 rounded-xl bg-purple-900/70 hover:bg-purple-800 border border-purple-400/70 flex items-center justify-center gap-1.5 text-[8px] text-purple-100 cursor-pointer"
+                  >
+                    <Palette className="w-3.5 h-3.5 shrink-0" />
+                    <span>BG: {BG_THEME_LABELS[bgTheme]}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSoundEnabled((prev) => !prev)}
+                    className="py-2 px-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 flex items-center justify-center gap-1.5 text-[8px] text-zinc-200 cursor-pointer"
+                  >
+                    {soundEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> : <VolumeX className="w-3.5 h-3.5 text-zinc-500 shrink-0" />}
+                    <span>{soundEnabled ? 'SFX ON' : 'SFX OFF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleGestureCapture}
+                    className={`col-span-2 py-2 px-2.5 rounded-xl border flex items-center justify-center gap-1.5 text-[8px] cursor-pointer ${
+                      gestureCaptureEnabled
+                        ? 'bg-cyan-900/70 border-cyan-400/70 text-cyan-100'
+                        : 'bg-white/5 hover:bg-white/10 border-white/15 text-zinc-300'
+                    }`}
+                  >
+                    <Hand className="w-3.5 h-3.5 shrink-0" />
+                    <span>{gestureCaptureEnabled ? 'HANDS-FREE GESTURE: ON' : 'HANDS-FREE GESTURE: OFF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWizardStep((prev) => (prev === 'off' ? 'welcome' : 'off'));
+                      setIsSettingsMenuOpen(false);
+                    }}
+                    className={`py-2 px-2.5 rounded-xl border flex items-center justify-center gap-1.5 text-[8px] cursor-pointer ${
+                      wizardStep !== 'off'
+                        ? 'bg-emerald-900/70 border-emerald-400/70 text-emerald-200'
+                        : 'bg-white/5 hover:bg-white/10 border-white/15 text-zinc-200'
+                    }`}
+                  >
+                    <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                    <span>{wizardStep !== 'off' ? 'GUIDE ON' : 'FREE MODE'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsMenuOpen(false);
+                      toggleKioskMode(true);
+                    }}
+                    className="py-2 px-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 flex items-center justify-center gap-1.5 text-[8px] text-amber-200 cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>KIOSK LOCK</span>
+                  </button>
+
+                  {bgTheme === '8bit_overworld' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const modes: WeatherMode[] = ['petals', 'leaves', 'clouds', 'rain'];
+                        setWeatherMode(modes[(modes.indexOf(weatherMode) + 1) % modes.length]);
+                      }}
+                      className="col-span-2 py-2 px-2.5 rounded-xl bg-emerald-900/60 hover:bg-emerald-800 border border-emerald-400/60 flex items-center justify-center gap-1.5 text-[8px] text-emerald-200 cursor-pointer uppercase"
+                    >
+                      <CloudSun className="w-3.5 h-3.5 shrink-0" />
+                      <span>Weather: {weatherMode}</span>
+                    </button>
+                  )}
+
+                  {cardState.chromaKey?.enabled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const bgs = VIRTUAL_BACKGROUNDS.map((b) => b.id);
+                        const currentBg = cardState.chromaKey?.backgroundId || 'viridian_forest';
+                        const nextBg = bgs[(bgs.indexOf(currentBg) + 1) % bgs.length];
+                        const updatedChroma = { ...cardState.chromaKey!, backgroundId: nextBg };
+                        setCardState((prev) => ({ ...prev, chromaKey: updatedChroma }));
+                        cardStateRef.current = { ...cardStateRef.current, chromaKey: updatedChroma };
+                        broadcastDisplayMessage('SYNC_STATE', {
+                          cardState: { ...cardStateRef.current, chromaKey: updatedChroma }
+                        });
+                        playTone(740, 0.08);
+                      }}
+                      className="col-span-2 py-2 px-2.5 rounded-xl bg-sky-900/60 hover:bg-sky-800 border border-sky-400/60 flex items-center justify-center gap-1.5 text-[8px] text-sky-200 cursor-pointer"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>Backdrop: {VIRTUAL_BACKGROUNDS.find((b) => b.id === cardState.chromaKey?.backgroundId)?.name || 'Next'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
-
-          {/* Theme Mode Toggle (8-Bit Overworld vs Dark Stadium Arena) */}
-          <button
-            type="button"
-            onClick={() => setBgTheme((prev) => BG_THEMES[(BG_THEMES.indexOf(prev) + 1) % BG_THEMES.length])}
-            className="h-8 sm:h-9 px-2 sm:px-3 rounded-xl bg-purple-900/80 hover:bg-purple-800 border-2 border-purple-400 flex items-center gap-1.5 transition-colors cursor-pointer text-purple-200 shadow"
-            title="Change background (Sky / 8-Bit / Arena)"
-          >
-            <Palette className="w-3.5 h-3.5 text-purple-300" />
-            <span className="hidden lg:inline text-[9px] sm:text-[10px]">
-              {BG_THEME_LABELS[bgTheme]}
-            </span>
-          </button>
-
-          {/* Virtual Background Selector (When Chroma Key is Active) */}
-          {cardState.chromaKey?.enabled && (
-            <button
-              type="button"
-              onClick={() => {
-                const bgs = VIRTUAL_BACKGROUNDS.map((b) => b.id);
-                const currentBg = cardState.chromaKey?.backgroundId || 'viridian_forest';
-                const nextIdx = (bgs.indexOf(currentBg) + 1) % bgs.length;
-                const nextBg = bgs[nextIdx];
-                const updatedChroma = {
-                  ...cardState.chromaKey!,
-                  backgroundId: nextBg
-                };
-                setCardState((prev) => ({ ...prev, chromaKey: updatedChroma }));
-                cardStateRef.current = { ...cardStateRef.current, chromaKey: updatedChroma };
-                broadcastDisplayMessage('SYNC_STATE', {
-                  cardState: { ...cardStateRef.current, chromaKey: updatedChroma }
-                });
-                playTone(740, 0.08);
-              }}
-              className="h-8 sm:h-9 px-2 sm:px-2.5 bg-zinc-800 hover:bg-zinc-700 rounded-xl border border-white/20 flex items-center gap-1.5 cursor-pointer transition-colors text-xs"
-              title="Cycle Virtual Backdrop"
-            >
-              <ImageIcon className="w-3.5 h-3.5 text-sky-400" />
-              <span className="hidden xl:inline text-[9px] text-zinc-200">
-                {VIRTUAL_BACKGROUNDS.find((b) => b.id === cardState.chromaKey?.backgroundId)?.name || 'Backdrop'}
-              </span>
-            </button>
-          )}
-
-          {/* Sound Toggle */}
-          <button
-            type="button"
-            onClick={() => setSoundEnabled((prev) => !prev)}
-            className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-white/20 flex items-center justify-center transition-colors cursor-pointer text-zinc-300 hover:text-white"
-            title={soundEnabled ? 'Mute Sounds' : 'Unmute Sounds'}
-            aria-label="Sound Toggle"
-          >
-            {soundEnabled ? <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400" /> : <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-zinc-500" />}
-          </button>
-
-          {/* Guided Mode Toggle (restart welcome wizard) */}
-          <button
-            type="button"
-            onClick={() => setWizardStep((prev) => (prev === 'off' ? 'welcome' : 'off'))}
-            className={`h-8 sm:h-9 px-2 sm:px-2.5 rounded-xl border flex items-center gap-1.5 transition-colors cursor-pointer ${
-              wizardStep !== 'off'
-                ? 'bg-emerald-900/80 hover:bg-emerald-800 border-emerald-400/80 text-emerald-200'
-                : 'bg-zinc-800 hover:bg-zinc-700 border-white/20 text-zinc-200 hover:text-white'
-            }`}
-            title={wizardStep !== 'off' ? 'Exit Guest Guide (Free Mode)' : 'Start Self-Service Guest Guide'}
-          >
-            <BookOpen className="w-3.5 h-3.5 text-emerald-300" />
-            <span className="hidden xl:inline text-[9px]">
-              GUIDE
-            </span>
-          </button>
-
-          {/* Kiosk Lock Button (hides operator controls; triple-tap Pokéball or Shift+K to unlock) */}
-          <button
-            type="button"
-            onClick={() => toggleKioskMode(true)}
-            className="h-8 sm:h-9 px-2 sm:px-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-white/20 flex items-center gap-1.5 transition-colors cursor-pointer text-zinc-200 hover:text-white"
-            title="Lock Kiosk Mode (hides top controls; triple-tap Pokéball or press Shift+K to unlock)"
-          >
-            <Lock className="w-3.5 h-3.5 text-amber-300" />
-            <span className="hidden xl:inline text-[9px]">
-              KIOSK
-            </span>
-          </button>
-
-          {/* Fullscreen Button */}
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-black text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-md"
-            title="Toggle Fullscreen (F)"
-          >
-            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline text-[9px]">
-              {isFullscreen ? 'EXIT' : 'FULL'}
-            </span>
-          </button>
-        </div>
         )}
       </header>
 
-      {/* CENTER STAGE: PERSISTENT BRIDE & GROOM BANNER + SCALED 300 DPI CARD VIEW */}
-      <main className="relative z-10 flex-1 min-h-0 min-w-0 w-full h-full flex flex-col items-center justify-center px-3 sm:px-6 gap-2.5 sm:gap-4 overflow-hidden">
-        {/* Always-Visible Bride & Groom Event Title (Updates Live from Main Screen) */}
-        {(cardState.coupleNames?.trim() || cardState.weddingDate?.trim()) && (
-          <div className="shrink-0 z-20 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-[#0d121d]/92 backdrop-blur-md border-2 border-[#ffcb05] px-4 sm:px-7 py-2 sm:py-2.5 rounded-2xl shadow-[0_8px_24px_rgba(0,0,0,0.65)] max-w-[92vw]">
-            {cardState.coupleNames?.trim() && (
-              <span className="text-xs sm:text-sm md:text-lg text-white tracking-wide text-center leading-relaxed">
-                {cardState.coupleNames}
-              </span>
-            )}
-            {cardState.coupleNames?.trim() && cardState.weddingDate?.trim() && (
-              <span className="text-amber-400/70" aria-hidden="true">·</span>
-            )}
-            {cardState.weddingDate?.trim() && (
-              <span className="text-[10px] sm:text-xs md:text-sm text-amber-300 tracking-wider">
-                {cardState.weddingDate}
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* STEP-BY-STEP SELF-SERVICE PROGRESS BAR (shown during active guided steps) */}
-        {(wizardStep === 'layout' || wizardStep === 'customize' || wizardStep === 'capture') && (() => {
-          const activeIdx =
-            wizardStep === 'layout'
-              ? 0
-              : wizardStep === 'customize'
-              ? 1
-              : isReviewingPhoto
-              ? 3
-              : 2;
-          const steps = [
-            { id: 'layout' as const, label: '1.CARD', canClick: !isLayoutLockedByPack },
-            { id: 'customize' as const, label: '2.NAME', canClick: !currentTemplate.hideTextOverlay },
-            { id: 'capture' as const, label: '3.PHOTO', canClick: true },
-            { id: 'review' as const, label: '4.SAVE', canClick: false }
-          ];
-          return (
-            <div className="shrink-0 z-20 flex items-center gap-1.5 sm:gap-2 bg-[#0d121d]/90 backdrop-blur-md border-2 border-white/20 px-2.5 sm:px-4 py-1.5 rounded-2xl shadow-[0_6px_18px_rgba(0,0,0,0.55)] max-w-[94vw]">
-              {steps.map((s, idx) => {
-                const isCurrent = idx === activeIdx;
-                const isDone = idx < activeIdx;
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    disabled={!s.canClick || s.id === 'review'}
-                    onClick={() => {
-                      if (s.id === 'capture') {
-                        handleEnterCaptureStep();
-                      } else if (s.id === 'layout' || s.id === 'customize') {
-                        setWizardStep(s.id);
-                      }
-                    }}
-                    className={`px-2 sm:px-3 py-1 rounded-xl text-[8px] sm:text-[10px] tracking-wide transition-colors ${
-                      isCurrent
-                        ? 'bg-[#ffcb05] text-black shadow-[2px_2px_0_#000]'
-                        : isDone
-                        ? 'bg-emerald-600/80 text-white cursor-pointer hover:bg-emerald-500'
-                        : 'bg-white/5 text-zinc-400'
-                    } ${s.canClick && s.id !== 'review' ? 'cursor-pointer' : 'cursor-default'}`}
+      {/* CENTER STAGE: SCALED 300 DPI CARD VIEW (hidden on Welcome so the animated meadow background shines!) */}
+      <main className="relative z-10 flex-1 min-h-0 min-w-0 w-full h-full flex flex-col items-center justify-center px-3 sm:px-6 overflow-hidden">
+        {wizardStep === 'welcome' ? (
+          <div
+            className={`w-full flex flex-col items-center justify-center z-20 ${
+              isFullscreen
+                ? 'gap-5 sm:gap-7 pb-[16vh]'
+                : 'gap-4 sm:gap-5 pb-[14vh]'
+            }`}
+          >
+            {cardState.eventLogoUrl ? (
+              <div className="flex flex-col items-center justify-center gap-3 sm:gap-4">
+                <img
+                  src={cardState.eventLogoUrl}
+                  alt={cardState.coupleNames || 'Wedding Logo'}
+                  draggable={false}
+                  className={`block mx-auto w-auto object-contain transition-all duration-300 drop-shadow-[0_6px_18px_rgba(0,0,0,0.45)] ${
+                    isFullscreen
+                      ? 'h-[clamp(140px,24vh,300px)] max-w-[76vw]'
+                      : 'h-[clamp(104px,21vh,220px)] max-w-[78vw]'
+                  }`}
+                />
+                {cardState.weddingDate?.trim() && (
+                  <span
+                    className={`rounded-full bg-[#0d121d]/88 backdrop-blur-md border-2 border-[#ffcb05] text-amber-300 tracking-widest text-center shadow-[0_4px_14px_rgba(0,0,0,0.5)] ${
+                      isFullscreen
+                        ? 'px-5 py-1.5 text-xs sm:text-sm md:text-base xl:text-lg'
+                        : 'px-3.5 py-1 text-[10px] sm:text-xs md:text-sm'
+                    }`}
                   >
-                    {s.label}
-                  </button>
-                );
-              })}
-            </div>
-          );
-        })()}
+                    {cardState.weddingDate}
+                  </span>
+                )}
+              </div>
+            ) : (cardState.coupleNames?.trim() || cardState.weddingDate?.trim()) && (
+              <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-x-3.5 gap-y-1 bg-[#0d121d]/94 backdrop-blur-md border-[3px] border-[#ffcb05] px-5 sm:px-9 py-2.5 sm:py-3.5 rounded-2xl shadow-[0_0_26px_rgba(255,203,5,0.28),0_8px_24px_rgba(0,0,0,0.65)]">
+                <div className="flex items-center gap-2.5 sm:gap-3">
+                  <span className="text-[#ffcb05] text-xs sm:text-base md:text-lg" aria-hidden="true">★</span>
+                  {cardState.coupleNames?.trim() && (
+                    <span className="text-sm sm:text-lg md:text-2xl lg:text-[26px] xl:text-3xl text-white tracking-wider text-center leading-tight drop-shadow-[0_2px_0_#000]">
+                      {cardState.coupleNames}
+                    </span>
+                  )}
+                  <span className="text-[#ffcb05] text-xs sm:text-base md:text-lg" aria-hidden="true">★</span>
+                </div>
+                {cardState.coupleNames?.trim() && cardState.weddingDate?.trim() && (
+                  <span className="hidden sm:inline text-amber-400/70 text-lg" aria-hidden="true">·</span>
+                )}
+                {cardState.weddingDate?.trim() && (
+                  <span className="text-[10px] sm:text-xs md:text-sm lg:text-base xl:text-lg text-amber-300 tracking-widest">
+                    {cardState.weddingDate}
+                  </span>
+                )}
+              </div>
+            )}
 
-        {/* Card Stage Container (Measures exact remaining height below Bride & Groom Banner) */}
+            <button
+              type="button"
+              onClick={() => {
+                if (soundEnabled) playTone(880, 0.1);
+                setWizardStep('layout');
+              }}
+              className={`mt-2 sm:mt-4 bg-red-600 hover:bg-red-500 active:translate-x-1 active:translate-y-1 active:shadow-none text-white tracking-wider uppercase rounded-3xl border-4 border-black outline-2 outline-[#ffcb05] shadow-[6px_6px_0_#000] flex items-center justify-center gap-3.5 cursor-pointer transition-all leading-none ${
+                isFullscreen
+                  ? 'h-[clamp(68px,10vh,104px)] px-[clamp(40px,5.5vw,84px)] text-[clamp(16px,2vw,26px)]'
+                  : 'h-16 sm:h-20 px-8 sm:px-14 text-sm sm:text-lg md:text-xl'
+              }`}
+            >
+              <Sparkles className={`${isFullscreen ? 'w-7 h-7 xl:w-8 xl:h-8' : 'w-5 h-5 sm:w-6 sm:h-6'} text-[#ffcb05] shrink-0`} />
+              <span>▶ TAP TO START</span>
+            </button>
+          </div>
+        ) : (
+        /* Card Stage Container (Measures exact remaining height below Header) */
         <div
           ref={containerRef}
           onTouchStart={(e) => {
@@ -1852,6 +2294,41 @@ export const GuestDisplayScreen: React.FC = () => {
             </div>
           )}
 
+          {/* HANDS-FREE GESTURE CAPTURE HUD: shows gesture prompt & hold-to-snap progress bar */}
+          {isGestureCaptureActive && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 pointer-events-none max-w-[92%]">
+              <div
+                className={`px-3 py-1.5 rounded-full backdrop-blur-md border-2 shadow-[0_4px_14px_rgba(0,0,0,0.55)] flex flex-col items-center gap-1 transition-all ${
+                  gestureState.activeGesture
+                    ? 'bg-emerald-950/90 border-[#ffcb05] text-amber-200 scale-105'
+                    : gestureState.status === 'error'
+                    ? 'bg-rose-950/85 border-rose-400/60 text-rose-200'
+                    : 'bg-[#0d121d]/85 border-cyan-400/70 text-cyan-100'
+                }`}
+              >
+                <span className="text-[8px] sm:text-[9px] tracking-wide whitespace-nowrap">
+                  {gestureState.activeGesture
+                    ? `${gestureState.label} · HOLD STILL!`
+                    : gestureState.status === 'loading'
+                    ? '✋ STARTING GESTURE SENSOR...'
+                    : gestureState.status === 'error'
+                    ? '✋ GESTURE SENSOR OFFLINE'
+                    : !burstMode && gestureManualShots.length > 0
+                    ? `SHOT ${gestureManualShots.length}/${BURST_SHOT_COUNT} DONE · ✋ GESTURE FOR SHOT ${gestureManualShots.length + 1}/${BURST_SHOT_COUNT}`
+                    : '✋ WAVE / ✌️ PEACE / 👍 THUMBS UP'}
+                </span>
+                {gestureState.activeGesture && (
+                  <div className="w-32 sm:w-40 h-1.5 rounded-full bg-black/60 overflow-hidden">
+                    <div
+                      className="h-full bg-[#ffcb05] transition-[width] duration-100"
+                      style={{ width: `${Math.round(gestureState.progress * 100)}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* SMALL COUNTDOWN BADGE: the live camera stays fully visible while it counts */}
           {cardState.countdownSeconds !== null && cardState.countdownSeconds >= 0 && (() => {
             const sec = cardState.countdownSeconds;
@@ -1877,8 +2354,13 @@ export const GuestDisplayScreen: React.FC = () => {
                   )}
                 </div>
                 <span className="px-2 py-0.5 rounded-md bg-slate-950/80 text-[9px] sm:text-[10px] text-white tracking-wider uppercase">
-                  {isZero ? 'Cheese!' : 'Smile!'}
+                  {isZero ? 'Cheese!' : burstProgress ? `Pose ${burstProgress.current}/${burstProgress.total}` : 'Smile!'}
                 </span>
+                {burstProgress && (
+                  <span className="px-2 py-0.5 rounded-md bg-amber-400 text-black border-2 border-black text-[8px] sm:text-[9px] tracking-wider uppercase shadow-[2px_2px_0_#000]">
+                    SHOT {burstProgress.current} OF {burstProgress.total}
+                  </span>
+                )}
               </div>
             );
           })()}
@@ -1923,7 +2405,81 @@ export const GuestDisplayScreen: React.FC = () => {
             </div>
           );
         })()}
+        {/* SIDE-BY-SIDE 3-POSE PICKER + ACTIONS (Landscape Fullscreen Review — keeps the card huge!) */}
+        {isReviewingPhoto && !isPortrait && burstShots.length > 1 && (
+          <div
+            className={`shrink-0 z-20 bg-[#0d121d]/94 backdrop-blur-md border-4 border-black outline-2 outline-[#ffcb05] rounded-3xl p-3.5 sm:p-4 shadow-[8px_8px_0_#000] flex flex-col gap-3 ${
+              isFullscreen ? 'w-64 sm:w-72 lg:w-80 xl:w-96' : 'w-56 sm:w-64 lg:w-72'
+            }`}
+          >
+            <span className="block text-center text-[9px] sm:text-[10px] text-[#ffcb05] uppercase tracking-wider">
+              ★ Pick Best Pose ★
+            </span>
+
+            <div className="flex flex-col gap-2">
+              {burstShots.map((shot, idx) => {
+                const isSelected = selectedBurstIndex === idx;
+                return (
+                  <button
+                    key={`side-burst-pose-${idx}`}
+                    type="button"
+                    disabled={isSavingCard}
+                    onClick={() => {
+                      uploadAndSelectBurstShot(idx);
+                      if (soundEnabled) playTone(780, 0.06);
+                    }}
+                    className={`relative w-full aspect-[16/10] rounded-xl overflow-hidden border-2 transition-all cursor-pointer disabled:opacity-60 ${
+                      isSelected
+                        ? 'border-[#ffcb05] ring-2 ring-[#ffcb05]/70 scale-[1.02]'
+                        : 'border-white/20 hover:border-white/60 opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <img
+                      src={shot.uploadedUrl || shot.dataUrl}
+                      alt={`Pose ${idx + 1}`}
+                      className="w-full h-full object-cover"
+                    />
+                    <span
+                      className={`absolute top-1.5 left-1.5 px-2 py-0.5 rounded text-[8px] uppercase border border-black ${
+                        isSelected ? 'bg-[#ffcb05] text-black' : 'bg-black/75 text-white'
+                      }`}
+                    >
+                      POSE #{idx + 1}
+                    </span>
+                    {isSelected && (
+                      <span className="absolute bottom-1.5 right-1.5 w-6 h-6 rounded-full bg-emerald-500 border-2 border-black flex items-center justify-center text-white shadow">
+                        <Check className="w-3.5 h-3.5 stroke-[3]" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleKeepPhoto}
+                disabled={isSavingCard}
+                className="w-full h-12 sm:h-14 px-4 bg-emerald-600 hover:bg-emerald-500 active:translate-y-0.5 text-white text-[10px] sm:text-xs tracking-wider uppercase rounded-2xl border-4 border-black shadow-[4px_4px_0_#000] flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-50"
+              >
+                <Check className="w-5 h-5 shrink-0" />
+                <span className="truncate">{isSavingCard ? 'SAVING...' : 'LOOKS GOOD'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleRetakePhoto}
+                disabled={isSavingCard}
+                className="w-full h-10 sm:h-11 px-4 bg-slate-800 hover:bg-slate-700 active:translate-y-0.5 text-zinc-200 hover:text-white text-[9px] sm:text-[10px] tracking-wider uppercase rounded-2xl border-2 border-white/25 flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span>RETAKE ALL 3</span>
+              </button>
+            </div>
+          </div>
+        )}
         </div>
+        )}
       </main>
 
       {/* STEP 1 CAROUSEL CAPTION & DOTS (clean indicator below the carousel) */}
@@ -1958,9 +2514,10 @@ export const GuestDisplayScreen: React.FC = () => {
         </div>
       )}
 
-      {/* BOTTOM ACTION & RETRO 8-BIT SHUTTER BAR */}
+      {/* BOTTOM ACTION & RETRO 8-BIT SHUTTER BAR (hidden on Welcome & in landscape 3-pose review) */}
+      {wizardStep !== 'welcome' && !(isReviewingPhoto && !isPortrait && burstShots.length > 1) && (
       <footer
-        className={`w-full shrink-0 z-40 px-3 sm:px-6 py-2.5 sm:py-4 flex items-center justify-between gap-2 sm:gap-4 transition-all duration-300 ${
+        className={`w-full shrink-0 z-40 px-3 sm:px-6 pb-3 sm:pb-4 pt-1 flex items-center justify-center transition-all duration-300 ${
           showControls ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'
         }`}
       >
@@ -1998,77 +2555,47 @@ export const GuestDisplayScreen: React.FC = () => {
           </div>
         ) : (
         <>
-        {/* Left: Back button (in guided capture) OR Layout Picker + Text button (in free mode) */}
-        <div className="flex items-center gap-2 shrink-0">
-        {wizardStep === 'capture' && !isReviewingPhoto && (!currentTemplate.hideTextOverlay || !isLayoutLockedByPack) && (
-          <button
-            type="button"
-            onClick={() => setWizardStep(currentTemplate.hideTextOverlay ? 'layout' : 'customize')}
-            className="h-11 sm:h-12 px-3 sm:px-4 bg-slate-800 hover:bg-slate-700 text-white text-[9px] sm:text-[10px] uppercase rounded-2xl border-2 border-white/25 flex items-center gap-1.5 cursor-pointer shadow-[0_4px_10px_rgba(0,0,0,0.5)] shrink-0"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">BACK</span>
-          </button>
-        )}
-        <div ref={layoutPickerRef} className="relative shrink-0">
-          {isLayoutPickerOpen && availableTemplates.length > 0 && (
-            <div
-              role="menu"
-              aria-label="Choose card layout"
-              className="absolute bottom-full left-0 mb-3 w-72 sm:w-80 max-w-[calc(100vw-24px)] bg-[#0d121d]/95 backdrop-blur-md rounded-2xl border-2 border-[#ffcb05] shadow-[0_12px_32px_rgba(0,0,0,0.75)] p-2.5 sm:p-3 z-50"
-            >
-              <div className="flex items-center justify-between px-1.5 pb-2 mb-2 border-b border-white/15">
-                <span className="text-[10px] sm:text-xs text-amber-300 uppercase tracking-wider">
-                  Choose Layout
-                </span>
-                <span className="text-[10px] text-zinc-400">
-                  {availableTemplates.length}
-                </span>
-              </div>
-              <div className="flex flex-col gap-1.5 max-h-[55vh] overflow-y-auto pr-0.5">
-                {availableTemplates.map((tpl) => {
-                  const isSelected = tpl.id === currentTemplate.id;
+        <div className="w-full max-w-4xl mx-auto flex flex-col items-center justify-center gap-2">
+          {/* Portrait / Narrow 3-Pose Picker above RETAKE / LOOKS GOOD */}
+          {isReviewingPhoto && burstShots.length > 1 && (
+            <div className="w-full max-w-lg bg-[#0d121d]/95 border-4 border-black outline-2 outline-[#ffcb05] rounded-2xl px-2.5 py-2 shadow-[6px_6px_0_#000] space-y-1.5">
+              <span className="block text-center text-[8px] sm:text-[9px] text-[#ffcb05] uppercase tracking-wider">
+                ★ Pick Your Best Pose ★
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                {burstShots.map((shot, idx) => {
+                  const isSelected = selectedBurstIndex === idx;
                   return (
                     <button
-                      key={tpl.id}
+                      key={`burst-pose-${idx}`}
                       type="button"
-                      role="menuitemradio"
-                      aria-checked={isSelected}
-                      onClick={() => handleSelectLayout(tpl)}
-                      className={`w-full flex items-center gap-3 p-2 rounded-xl border-2 text-left transition-colors cursor-pointer ${
+                      disabled={isSavingCard}
+                      onClick={() => {
+                        uploadAndSelectBurstShot(idx);
+                        if (soundEnabled) playTone(780, 0.06);
+                      }}
+                      className={`relative aspect-[4/3] rounded-xl overflow-hidden border-2 transition-all cursor-pointer disabled:opacity-60 ${
                         isSelected
-                          ? 'bg-amber-400/20 border-[#ffcb05] text-white'
-                          : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-200'
+                          ? 'border-[#ffcb05] ring-2 ring-[#ffcb05]/70 scale-[1.03]'
+                          : 'border-white/25 hover:border-white/60 opacity-75 hover:opacity-100'
                       }`}
                     >
-                      <div
-                        className="w-9 h-12 rounded-md border border-white/20 shrink-0 overflow-hidden flex items-center justify-center bg-slate-900"
-                        style={{
-                          backgroundColor: tpl.overlayImageUrl ? '#0f172a' : tpl.themeColor || '#1e293b'
-                        }}
+                      <img
+                        src={shot.uploadedUrl || shot.dataUrl}
+                        alt={`Pose ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      <span
+                        className={`absolute top-1 left-1 px-1.5 py-0.5 rounded text-[8px] uppercase border border-black ${
+                          isSelected ? 'bg-[#ffcb05] text-black' : 'bg-black/75 text-white'
+                        }`}
                       >
-                        {tpl.overlayImageUrl ? (
-                          <img
-                            src={tpl.overlayImageUrl}
-                            alt=""
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <Layers className="w-4 h-4 text-white/80" />
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[10px] sm:text-xs truncate leading-relaxed">
-                          {tpl.name}
-                        </div>
-                        {tpl.subtitle && (
-                          <div className="text-[8px] sm:text-[9px] text-zinc-400 truncate mt-0.5">
-                            {tpl.subtitle}
-                          </div>
-                        )}
-                      </div>
+                        #{idx + 1}
+                      </span>
                       {isSelected && (
-                        <Check className="w-4 h-4 text-amber-300 shrink-0" />
+                        <span className="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-emerald-500 border border-black flex items-center justify-center text-white">
+                          <Check className="w-3 h-3 stroke-[3]" />
+                        </span>
                       )}
                     </button>
                   );
@@ -2077,67 +2604,147 @@ export const GuestDisplayScreen: React.FC = () => {
             </div>
           )}
 
-          <button
-            type="button"
-            disabled={isLayoutLockedByPack}
-            onClick={() => {
-              if (!isLayoutLockedByPack) setIsLayoutPickerOpen((prev) => !prev);
-            }}
-            aria-haspopup="menu"
-            aria-expanded={isLayoutPickerOpen}
-            title={isLayoutLockedByPack ? 'Locked to your Mystery Pack pull' : 'Change card layout'}
-            className={`flex items-center gap-2 sm:gap-2.5 bg-[#0d121d]/90 backdrop-blur-md px-3 sm:px-4 py-2 rounded-2xl border-2 transition-colors shadow-[0_4px_10px_rgba(0,0,0,0.5)] ${
-              isLayoutLockedByPack
-                ? 'border-purple-400/80 cursor-default opacity-90'
-                : isLayoutPickerOpen
-                ? 'border-white hover:bg-[#161e30]/95 cursor-pointer'
-                : 'border-[#ffcb05] hover:bg-[#161e30]/95 cursor-pointer'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300 shrink-0" />
-            <span className="text-[10px] sm:text-xs text-amber-300 truncate max-w-[110px] sm:max-w-[200px]">
-              {currentTemplate.name.toUpperCase()}
-            </span>
-            {isLayoutLockedByPack ? (
-              <Lock className="w-3.5 h-3.5 text-purple-300 shrink-0" />
-            ) : (
-              <ChevronUp
-                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300/90 shrink-0 transition-transform duration-200 ${
-                  isLayoutPickerOpen ? 'rotate-180' : ''
-                }`}
-              />
+          {/* Single Non-Overlapping Action Row */}
+          <div className="w-full flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
+          {/* Left: Back button (in guided capture) OR Layout Picker + Text button (only in Free Mode) */}
+          {wizardStep === 'capture' && !isReviewingPhoto && (!currentTemplate.hideTextOverlay || !isLayoutLockedByPack) && (
+            <button
+              type="button"
+              onClick={() => setWizardStep(currentTemplate.hideTextOverlay ? 'layout' : 'customize')}
+              className="h-12 sm:h-16 px-3.5 sm:px-5 bg-slate-800 hover:bg-slate-700 text-white text-[9px] sm:text-xs uppercase rounded-2xl border-4 border-black shadow-[4px_4px_0_#000] flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">BACK</span>
+            </button>
+          )}
+          {wizardStep === 'off' && (
+          <div className="flex items-center gap-2 shrink-0">
+          <div ref={layoutPickerRef} className="relative shrink-0">
+            {isLayoutPickerOpen && availableTemplates.length > 0 && (
+              <div
+                role="menu"
+                aria-label="Choose card layout"
+                className="absolute bottom-full left-0 mb-3 w-72 sm:w-80 max-w-[calc(100vw-24px)] bg-[#0d121d]/95 backdrop-blur-md rounded-2xl border-2 border-[#ffcb05] shadow-[0_12px_32px_rgba(0,0,0,0.75)] p-2.5 sm:p-3 z-50"
+              >
+                <div className="flex items-center justify-between px-1.5 pb-2 mb-2 border-b border-white/15">
+                  <span className="text-[10px] sm:text-xs text-amber-300 uppercase tracking-wider">
+                    Choose Layout
+                  </span>
+                  <span className="text-[10px] text-zinc-400">
+                    {availableTemplates.length}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1.5 max-h-[55vh] overflow-y-auto pr-0.5">
+                  {availableTemplates.map((tpl) => {
+                    const isSelected = tpl.id === currentTemplate.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isSelected}
+                        onClick={() => handleSelectLayout(tpl)}
+                        className={`w-full flex items-center gap-3 p-2 rounded-xl border-2 text-left transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-amber-400/20 border-[#ffcb05] text-white'
+                            : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-200'
+                        }`}
+                      >
+                        <div
+                          className="w-9 h-12 rounded-md border border-white/20 shrink-0 overflow-hidden flex items-center justify-center bg-slate-900"
+                          style={{
+                            backgroundColor: tpl.overlayImageUrl ? '#0f172a' : tpl.themeColor || '#1e293b'
+                          }}
+                        >
+                          {tpl.overlayImageUrl ? (
+                            <img
+                              src={tpl.overlayImageUrl}
+                              alt=""
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Layers className="w-4 h-4 text-white/80" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[10px] sm:text-xs truncate leading-relaxed">
+                            {tpl.name}
+                          </div>
+                          {tpl.subtitle && (
+                            <div className="text-[8px] sm:text-[9px] text-zinc-400 truncate mt-0.5">
+                              {tpl.subtitle}
+                            </div>
+                          )}
+                        </div>
+                        {isSelected && (
+                          <Check className="w-4 h-4 text-amber-300 shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
-          </button>
-        </div>
 
-        {/* Customize Card Text (Guest Name & Quote) */}
-        {!currentTemplate.hideTextOverlay && (
-          <button
-            type="button"
-            onClick={() => {
-              setIsLayoutPickerOpen(false);
-              setIsCustomizeOpen(true);
-            }}
-            title="Edit your card name & message"
-            className="flex items-center gap-1.5 sm:gap-2 bg-[#0d121d]/90 hover:bg-[#161e30]/95 backdrop-blur-md px-2.5 sm:px-3.5 py-2 rounded-2xl border-2 border-sky-400/80 hover:border-sky-300 text-sky-200 transition-colors cursor-pointer shadow-[0_4px_10px_rgba(0,0,0,0.5)] shrink-0"
-          >
-            <Pencil className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-300 shrink-0" />
-            <span className="hidden sm:inline text-[10px] sm:text-xs text-sky-200">
-              TEXT
-            </span>
-          </button>
-        )}
-        </div>
+            <button
+              type="button"
+              disabled={isLayoutLockedByPack}
+              onClick={() => {
+                if (!isLayoutLockedByPack) setIsLayoutPickerOpen((prev) => !prev);
+              }}
+              aria-haspopup="menu"
+              aria-expanded={isLayoutPickerOpen}
+              title={isLayoutLockedByPack ? 'Locked to your Mystery Pack pull' : 'Change card layout'}
+              className={`h-12 sm:h-16 flex items-center gap-2 bg-[#0d121d]/90 backdrop-blur-md px-3 sm:px-4 rounded-2xl border-2 transition-colors shadow-[0_4px_10px_rgba(0,0,0,0.5)] ${
+                isLayoutLockedByPack
+                  ? 'border-purple-400/80 cursor-default opacity-90'
+                  : isLayoutPickerOpen
+                  ? 'border-white hover:bg-[#161e30]/95 cursor-pointer'
+                  : 'border-[#ffcb05] hover:bg-[#161e30]/95 cursor-pointer'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300 shrink-0" />
+              <span className="text-[10px] sm:text-xs text-amber-300 truncate max-w-[110px] sm:max-w-[160px]">
+                {currentTemplate.name.toUpperCase()}
+              </span>
+              {isLayoutLockedByPack ? (
+                <Lock className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+              ) : (
+                <ChevronUp
+                  className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300/90 shrink-0 transition-transform duration-200 ${
+                    isLayoutPickerOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              )}
+            </button>
+          </div>
 
-        {/* Center: Retake / Looks Good Review Bar OR Large High-Contrast 8-Bit Shutter + Timer */}
-        <div className="flex items-center justify-center gap-2 flex-1 max-w-md sm:max-w-lg px-1">
+          {!currentTemplate.hideTextOverlay && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsLayoutPickerOpen(false);
+                setIsCustomizeOpen(true);
+              }}
+              title="Edit your card name & message"
+              className="h-12 sm:h-16 flex items-center gap-1.5 sm:gap-2 bg-[#0d121d]/90 hover:bg-[#161e30]/95 backdrop-blur-md px-3 sm:px-4 rounded-2xl border-2 border-sky-400/80 hover:border-sky-300 text-sky-200 transition-colors cursor-pointer shadow-[0_4px_10px_rgba(0,0,0,0.5)] shrink-0"
+            >
+              <Pencil className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-sky-300 shrink-0" />
+              <span className="hidden sm:inline text-[10px] sm:text-xs text-sky-200">
+                TEXT
+              </span>
+            </button>
+          )}
+          </div>
+          )}
+
           {isReviewingPhoto ? (
             <>
               <button
                 type="button"
                 onClick={handleRetakePhoto}
                 disabled={isSavingCard}
-                className="flex-1 h-12 sm:h-16 px-3 sm:px-6 bg-slate-800 hover:bg-slate-700 active:translate-x-0.5 active:translate-y-0.5 text-white text-[10px] sm:text-xs md:text-sm tracking-wider uppercase rounded-2xl border-4 border-black shadow-[4px_4px_0_#000] flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-50"
+                className="h-12 sm:h-16 px-4 sm:px-7 bg-slate-800 hover:bg-slate-700 active:translate-x-0.5 active:translate-y-0.5 text-white text-[10px] sm:text-xs md:text-sm tracking-wider uppercase rounded-2xl border-4 border-black shadow-[4px_4px_0_#000] flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-50 shrink-0"
               >
                 <RotateCcw className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
                 <span>RETAKE</span>
@@ -2146,10 +2753,10 @@ export const GuestDisplayScreen: React.FC = () => {
                 type="button"
                 onClick={handleKeepPhoto}
                 disabled={isSavingCard}
-                className="flex-[1.3] h-12 sm:h-16 px-3 sm:px-6 bg-emerald-600 hover:bg-emerald-500 active:translate-x-0.5 active:translate-y-0.5 text-white text-[10px] sm:text-xs md:text-sm tracking-wider uppercase rounded-2xl border-4 border-black shadow-[4px_4px_0_#000] flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-50"
+                className="h-12 sm:h-16 px-5 sm:px-8 bg-emerald-600 hover:bg-emerald-500 active:translate-x-0.5 active:translate-y-0.5 text-white text-[10px] sm:text-xs md:text-sm tracking-wider uppercase rounded-2xl border-4 border-black shadow-[4px_4px_0_#000] flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-50 shrink-0"
               >
                 <Check className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
-                <span className="truncate">{isSavingCard ? 'SAVING...' : 'LOOKS GOOD'}</span>
+                <span>{isSavingCard ? 'SAVING...' : 'LOOKS GOOD'}</span>
               </button>
             </>
           ) : (
@@ -2157,45 +2764,95 @@ export const GuestDisplayScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={triggerSnap}
-                disabled={cardState.countdownSeconds !== null}
-                className="flex-1 h-12 sm:h-16 px-4 sm:px-8 bg-red-600 hover:bg-red-500 active:bg-red-700 active:translate-x-1 active:translate-y-1 active:shadow-none text-white text-xs sm:text-sm md:text-base tracking-wider uppercase rounded-2xl border-4 border-black shadow-[4px_4px_0_#000] flex items-center justify-center gap-2 sm:gap-3 cursor-pointer transition-all disabled:opacity-50"
+                disabled={cardState.countdownSeconds !== null || burstProgress !== null}
+                className="h-12 sm:h-16 px-4 sm:px-7 bg-red-600 hover:bg-red-500 active:bg-red-700 active:translate-x-1 active:translate-y-1 active:shadow-none text-white text-xs sm:text-sm md:text-base tracking-wider uppercase rounded-2xl border-4 border-black shadow-[4px_4px_0_#000] flex items-center justify-center gap-2 sm:gap-3 cursor-pointer transition-all disabled:opacity-50 shrink-0 max-w-full"
               >
                 <Camera className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
                 <span className="truncate">
-                  {cardState.countdownSeconds !== null
+                  {burstProgress
+                    ? cardState.countdownSeconds === 0
+                      ? `SHOT ${burstProgress.current}/${burstProgress.total}!`
+                      : `SHOT ${burstProgress.current}/${burstProgress.total} · ${cardState.countdownSeconds ?? 0}S`
+                    : cardState.countdownSeconds !== null
                     ? cardState.countdownSeconds === 0
                       ? 'CHEESE!'
                       : `READY IN ${cardState.countdownSeconds}S...`
-                    : '▶ SNAP PHOTO'}
+                    : burstMode
+                    ? `▶ 3-SHOT BURST (${timerSeconds}S)`
+                    : gestureManualShots.length > 0
+                    ? `▶ SHOT ${gestureManualShots.length + 1}/${BURST_SHOT_COUNT}`
+                    : '▶ SNAP SHOT 1/3'}
                 </span>
-                <span className="hidden md:inline-block text-[10px] opacity-90 bg-black/40 px-2 py-0.5 rounded border border-white/40 shrink-0">
+                <span className="hidden lg:inline-block text-[10px] opacity-90 bg-black/40 px-2 py-0.5 rounded border border-white/40 shrink-0">
                   SPACE
                 </span>
+              </button>
+              {!burstMode && gestureManualShots.length > 0 && (
+                <button
+                  type="button"
+                  onClick={finishGestureShotsEarly}
+                  disabled={cardState.countdownSeconds !== null || burstProgress !== null}
+                  title="Stop taking more shots and pick from the photos already taken"
+                  className="h-12 sm:h-16 px-3 sm:px-4 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] sm:text-xs uppercase rounded-2xl border-4 border-black shadow-[4px_4px_0_#000] flex items-center justify-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+                >
+                  <Check className="w-4 h-4 shrink-0" />
+                  <span>DONE ({gestureManualShots.length})</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={toggleBurstMode}
+                disabled={cardState.countdownSeconds !== null || burstProgress !== null}
+                title={
+                  burstMode
+                    ? 'Auto 3-Shot Burst ON (5s per shot). Click to disable and trigger each of the 3 shots with hand gestures.'
+                    : 'Auto Burst OFF — trigger each of the 3 shots with a hand gesture (click to turn Auto Burst back on).'
+                }
+                className={`h-12 sm:h-16 px-3 sm:px-3.5 text-[10px] sm:text-xs rounded-2xl border-4 border-black shadow-[4px_4px_0_#000] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors shrink-0 disabled:opacity-50 ${
+                  burstMode
+                    ? 'bg-emerald-700 hover:bg-emerald-600 text-white outline-2 outline-emerald-300/80'
+                    : 'bg-[#0d121d]/95 hover:bg-[#1a2234] text-cyan-200 outline-2 outline-cyan-400/60'
+                }`}
+              >
+                <span className="text-xs sm:text-sm font-bold">{burstMode ? '3×' : '✋3×'}</span>
+                <span className="text-[7px] sm:text-[8px] uppercase">{burstMode ? 'BURST' : 'PER SHOT'}</span>
               </button>
               <button
                 type="button"
                 onClick={cycleTimerSeconds}
-                disabled={cardState.countdownSeconds !== null}
+                disabled={cardState.countdownSeconds !== null || burstProgress !== null}
                 title={`Countdown timer: ${timerSeconds === 0 ? 'Instant' : `${timerSeconds} seconds`} (click to change)`}
-                className="h-12 sm:h-16 px-2.5 sm:px-3.5 bg-[#0d121d]/95 hover:bg-[#1a2234] text-amber-300 text-[10px] sm:text-xs rounded-2xl border-4 border-black outline-2 outline-amber-400/70 shadow-[4px_4px_0_#000] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors shrink-0 disabled:opacity-50"
+                className="h-12 sm:h-16 px-3 sm:px-3.5 bg-[#0d121d]/95 hover:bg-[#1a2234] text-amber-300 text-[10px] sm:text-xs rounded-2xl border-4 border-black outline-2 outline-amber-400/70 shadow-[4px_4px_0_#000] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors shrink-0 disabled:opacity-50"
               >
                 <Timer className="w-4 h-4 sm:w-5 sm:h-5" />
                 <span>{timerSeconds === 0 ? 'NOW' : `${timerSeconds}S`}</span>
               </button>
+              <button
+                type="button"
+                onClick={toggleGestureCapture}
+                disabled={cardState.countdownSeconds !== null || burstProgress !== null}
+                title={
+                  gestureCaptureEnabled
+                    ? 'Hands-Free Gesture Capture ON: hold Open Hand, Peace Sign, or Thumbs Up to snap'
+                    : 'Hands-Free Gesture Capture OFF (click to enable)'
+                }
+                className={`h-12 sm:h-16 px-3 sm:px-3.5 text-[10px] sm:text-xs rounded-2xl border-4 border-black shadow-[4px_4px_0_#000] flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors shrink-0 disabled:opacity-50 ${
+                  gestureCaptureEnabled
+                    ? 'bg-cyan-700 hover:bg-cyan-600 text-white outline-2 outline-cyan-300/80'
+                    : 'bg-[#0d121d]/95 hover:bg-[#1a2234] text-zinc-300 outline-2 outline-white/25'
+                }`}
+              >
+                <Hand className="w-4 h-4 sm:w-5 sm:h-5" />
+                <span className="text-[7px] sm:text-[8px] uppercase">{gestureCaptureEnabled ? 'AUTO' : 'HAND'}</span>
+              </button>
             </>
           )}
-        </div>
-
-        {/* Right: Print Specification Badge */}
-        <div className="hidden sm:flex items-center gap-2 bg-[#0d121d]/90 backdrop-blur-md px-3 sm:px-4 py-2 rounded-2xl border-2 border-white/20 shadow-[0_4px_10px_rgba(0,0,0,0.5)] shrink-0">
-          <span className="text-[10px] sm:text-xs text-zinc-300">
-            300 DPI
-          </span>
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
+          </div>
         </div>
         </>
         )}
       </footer>
+      )}
 
       {/* MYSTERY BOOSTER PACK OPENING MODAL (can be disabled from Main Operator Screen) */}
       <BoosterPackModal
@@ -2216,74 +2873,7 @@ export const GuestDisplayScreen: React.FC = () => {
         onClose={() => setIsPackModalOpen(false)}
       />
 
-      {/* STEP 0: SELF-SERVICE WELCOME / HOW-IT-WORKS OVERLAY */}
-      {wizardStep === 'welcome' && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-xl bg-[#0d121d]/96 border-4 border-black outline-2 outline-[#ffcb05] rounded-3xl shadow-[10px_10px_0_#000] p-5 sm:p-8 text-center space-y-5">
-            <div className="flex flex-col items-center gap-2">
-              <div className="flex items-center gap-2.5">
-                <PokeballEmblem className="w-8 h-8 sm:w-10 sm:h-10" />
-                <span className="text-xs sm:text-base text-[#ffcb05] tracking-wider uppercase">
-                  POKÉBOOTH
-                </span>
-              </div>
-              {cardState.coupleNames?.trim() && (
-                <p className="text-[11px] sm:text-sm text-white leading-relaxed">
-                  {cardState.coupleNames}
-                </p>
-              )}
-              <p className="text-[9px] sm:text-[10px] text-sky-300 uppercase tracking-wider">
-                Make Your Own Pokémon Card in 4 Easy Steps!
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 text-left">
-              {[
-                { num: '1', title: 'PICK CARD', desc: 'Choose your favorite TCG style', color: 'border-amber-400/70 text-amber-300' },
-                { num: '2', title: 'ADD NAME', desc: 'Type your name & card quote', color: 'border-sky-400/70 text-sky-300' },
-                { num: '3', title: 'SNAP PHOTO', desc: 'Smile for the countdown!', color: 'border-rose-400/70 text-rose-300' },
-                { num: '4', title: 'SAVE & SCAN', desc: 'Approve & grab your QR code', color: 'border-emerald-400/70 text-emerald-300' }
-              ].map((step) => (
-                <div
-                  key={step.num}
-                  className={`bg-white/5 rounded-2xl border-2 ${step.color.split(' ')[0]} p-3 space-y-1.5`}
-                >
-                  <div className={`text-[10px] sm:text-xs ${step.color.split(' ')[1]}`}>
-                    {step.num}. {step.title}
-                  </div>
-                  <p className="text-[8px] sm:text-[9px] text-zinc-300 leading-relaxed">
-                    {step.desc}
-                  </p>
-                </div>
-              ))}
-            </div>
-
-            <div className="space-y-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  if (soundEnabled) playTone(880, 0.1);
-                  setWizardStep('layout');
-                }}
-                className="w-full h-14 sm:h-16 bg-red-600 hover:bg-red-500 active:translate-x-0.5 active:translate-y-0.5 text-white text-xs sm:text-base tracking-wider uppercase rounded-2xl border-4 border-black shadow-[5px_5px_0_#000] flex items-center justify-center gap-3 cursor-pointer transition-all"
-              >
-                <Sparkles className="w-5 h-5 text-amber-300 shrink-0" />
-                <span>▶ TAP TO START</span>
-              </button>
-
-              {!isKioskMode && (
-                <button
-                  type="button"
-                  onClick={() => setWizardStep('off')}
-                  className="text-[9px] text-zinc-400 hover:text-zinc-200 underline underline-offset-4 cursor-pointer"
-                >
-                  Skip Guide (Operator Free Mode)
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* STEP 0: Welcome is rendered cleanly inline in <main> so the animated meadow background is 100% visible */}
 
       {/* GUEST CARD CUSTOMIZER MODAL (Step 2 of Guide OR opened via TEXT button) */}
       {(isCustomizeOpen || wizardStep === 'customize') && (
@@ -2584,17 +3174,17 @@ export const GuestDisplayScreen: React.FC = () => {
                 </div>
                 <div className="bg-white/5 border-2 border-sky-400/70 rounded-2xl p-3.5 flex flex-col items-center gap-2.5">
                   <span className="text-[10px] sm:text-xs text-sky-300 uppercase">
-                    2. Get Your Card
+                    2. Edit &amp; Get Card
                   </span>
                   {completedCard.qrDataUrl && (
                     <img
                       src={completedCard.qrDataUrl}
-                      alt="Scan to download your card"
+                      alt="Scan to adjust photo, edit text, and download your card"
                       className="w-44 h-44 sm:w-48 sm:h-48 bg-white rounded-xl p-2 object-contain"
                     />
                   )}
                   <span className="text-[9px] text-zinc-200">
-                    Full 300 DPI Copy
+                    Adjust Photo, Text &amp; Save
                   </span>
                 </div>
               </div>
@@ -2603,12 +3193,12 @@ export const GuestDisplayScreen: React.FC = () => {
                 {completedCard.qrDataUrl && (
                   <img
                     src={completedCard.qrDataUrl}
-                    alt="Scan to download your card"
+                    alt="Scan to adjust photo, edit text, and download your card"
                     className="mx-auto w-56 h-56 sm:w-64 sm:h-64 bg-white rounded-2xl p-2.5 object-contain"
                   />
                 )}
                 <span className="block text-[10px] sm:text-xs text-sky-300 uppercase leading-relaxed">
-                  Scan QR with your phone to download your card!
+                  Scan QR with your phone to adjust your photo, edit card text &amp; download!
                 </span>
               </>
             )}
@@ -2644,7 +3234,7 @@ export const GuestDisplayScreen: React.FC = () => {
             />
           )}
           <span className="block mt-2 text-[9px] sm:text-[10px] text-sky-300 uppercase">
-            Scan to download
+            Scan to edit &amp; download
           </span>
         </button>
       ))}

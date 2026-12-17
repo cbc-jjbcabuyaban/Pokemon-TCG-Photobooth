@@ -5,12 +5,13 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import templateConfigData from './config/templates.json';
-import { CardState, CardTemplateConfig, RenderedCardRecord, TemplateId } from './types/card';
+import { CardState, CardTemplateConfig, PrintQueueEntry, RenderedCardRecord, TemplateId } from './types/card';
 import { generateCardFilename, nextCardNumber, CARD_WIDTH_PX, CARD_HEIGHT_PX } from './utils/cardLogic';
 import { renderCardToCanvas } from './utils/canvasRenderer';
 import { CardCanvas } from './components/CardCanvas';
 import { OperatorPanel } from './components/OperatorPanel';
 import { PrintModal } from './components/PrintModal';
+import { PrintLayoutModal } from './components/PrintLayoutModal';
 import { RecentGallery } from './components/RecentGallery';
 import { HotfolderStatus } from './components/HotfolderStatus';
 import { SetupGuideModal } from './components/SetupGuideModal';
@@ -18,10 +19,12 @@ import { LiveViewControls } from './components/LiveViewControls';
 import { TemplateUploadModal } from './components/TemplateUploadModal';
 import { GuestDisplayScreen } from './components/GuestDisplayScreen';
 import { WeddingGalleryScreen } from './components/WeddingGalleryScreen';
+import { GuestCardEditorScreen } from './components/GuestCardEditorScreen';
 import { GuestDisplayModal } from './components/GuestDisplayModal';
 import { ChromaKeyControls } from './components/ChromaKeyControls';
 import { DEFAULT_CHROMA_KEY_CONFIG } from './config/virtualBackgrounds';
 import { createCompositedSnapshot, removeBackgroundFromStaticImage } from './utils/chromaKeyEngine';
+import { useGestureCapture } from './utils/gestureCaptureEngine';
 import { broadcastDisplayMessage, subscribeDisplaySync } from './utils/displaySync';
 import { CameraMirror } from './utils/cameraMirror';
 import { openSeparateGuestWindow } from './utils/windowUtils';
@@ -106,6 +109,20 @@ function playShutterSound() {
 }
 
 export default function App() {
+  // Check if opened as mobile guest card editor (scanned via QR after "LOOKS GOOD")
+  const editParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const editMatch = typeof window !== 'undefined'
+    ? window.location.pathname.match(/^\/edit\/(.+)$/)
+    : null;
+  const editFilename =
+    editParams?.get('card') ||
+    editParams?.get('edit') ||
+    (editMatch ? decodeURIComponent(editMatch[1]) : null);
+
+  if (editFilename) {
+    return <GuestCardEditorScreen filename={editFilename} />;
+  }
+
   // Check if opened as dedicated secondary guest display screen or live wedding gallery
   const isGalleryScreen = typeof window !== 'undefined' && (
     window.location.pathname.startsWith('/gallery') ||
@@ -173,6 +190,32 @@ export default function App() {
   const [isGuestDisplayModalOpen, setIsGuestDisplayModalOpen] = useState<boolean>(false);
   const [isGuestScreenConnected, setIsGuestScreenConnected] = useState<boolean>(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
+  const [isPrintLayoutModalOpen, setIsPrintLayoutModalOpen] = useState<boolean>(false);
+  const [printQueue, setPrintQueue] = useState<PrintQueueEntry[]>([]);
+
+  const fetchPrintQueue = useCallback(async () => {
+    try {
+      const res = await fetch('/api/print-queue');
+      const contentType = res.headers.get('content-type');
+      if (res.ok && contentType && contentType.includes('application/json')) {
+        const data = await res.json();
+        setPrintQueue(Array.isArray(data.entries) ? data.entries : []);
+      }
+    } catch {
+      // Ignore transient network glitches
+    }
+  }, []);
+
+  // Keep the master screen's print queue fresh as guests confirm prints from their phones
+  useEffect(() => {
+    fetchPrintQueue();
+    const id = window.setInterval(fetchPrintQueue, 4000);
+    return () => window.clearInterval(id);
+  }, [fetchPrintQueue]);
+
+  const waitingPrintCopies = printQueue
+    .filter((e) => e.status === 'waiting')
+    .reduce((sum, e) => sum + e.remaining, 0);
   const [isGuideModalOpen, setIsGuideModalOpen] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isSimulating, setIsSimulating] = useState<boolean>(false);
@@ -184,6 +227,23 @@ export default function App() {
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isUsingSimulatedStream, setIsUsingSimulatedStream] = useState<boolean>(false);
+  const [gestureCaptureEnabled, setGestureCaptureEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('pokebooth_operator_gesture_capture') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleGestureCapture = useCallback(() => {
+    setGestureCaptureEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('pokebooth_operator_gesture_capture', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  }, []);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const simCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -916,6 +976,21 @@ export default function App() {
     }, 1000);
   }, [captureLiveFrame, handleUpdateState]);
 
+  const operatorGestureState = useGestureCapture({
+    enabled: gestureCaptureEnabled && cardState.isLiveViewActive,
+    active:
+      gestureCaptureEnabled &&
+      cardState.isLiveViewActive &&
+      cardState.countdownSeconds === null &&
+      !cardState.isFlashing &&
+      !isUsingSimulatedStream,
+    getVideoElement: () => videoRef.current,
+    onTrigger: () => {
+      playBeep(988, 0.14);
+      handleStartCountdown(3);
+    }
+  });
+
   // Apply AI background removal to currently loaded or imported photo
   const handleApplyPhotoBackgroundRemoval = useCallback(async () => {
     if (!photoImage || !cardState.photoUrl) return;
@@ -972,9 +1047,10 @@ export default function App() {
       const exportCtx = exportCanvas.getContext('2d');
       let dataUrl: string;
 
+      const hasStaticPhoto = Boolean(photoImage && photoImage.complete && photoImage.naturalWidth > 0);
+      const videoEl = isUsingSimulatedStream ? simCanvasRef.current : videoRef.current;
+
       if (exportCtx) {
-        const hasStaticPhoto = Boolean(photoImage && photoImage.complete && photoImage.naturalWidth > 0);
-        const videoEl = isUsingSimulatedStream ? simCanvasRef.current : videoRef.current;
         renderCardToCanvas(
           exportCtx,
           {
@@ -1001,6 +1077,29 @@ export default function App() {
           ? cardState.customAttackDescription
           : currentTemplate.presetAttacks[cardState.selectedAttackIndex]?.description || '';
 
+      // Capture unframed source photo if photoUrl is a data URL or live video/canvas frame
+      let sourcePhotoDataUrl: string | undefined;
+      if (typeof cardState.photoUrl === 'string' && cardState.photoUrl.startsWith('data:image/')) {
+        sourcePhotoDataUrl = cardState.photoUrl;
+      } else if (!hasStaticPhoto && videoEl) {
+        const vw = videoEl instanceof HTMLVideoElement ? videoEl.videoWidth : videoEl.width;
+        const vh = videoEl instanceof HTMLVideoElement ? videoEl.videoHeight : videoEl.height;
+        if (vw > 0 && vh > 0) {
+          const snapCanvas = document.createElement('canvas');
+          snapCanvas.width = vw;
+          snapCanvas.height = vh;
+          snapCanvas.getContext('2d')?.drawImage(videoEl, 0, 0);
+          sourcePhotoDataUrl = snapCanvas.toDataURL('image/jpeg', 0.92);
+        }
+      }
+
+      const editableCardSnapshot: CardState = {
+        ...cardState,
+        isLiveViewActive: false,
+        countdownSeconds: null,
+        isFlashing: false
+      };
+
       const res = await fetch('/api/cards/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1012,7 +1111,10 @@ export default function App() {
           sequenceNumber: cardState.sequenceNumber,
           quote: activeQuote,
           coupleNames: cardState.coupleNames,
-          weddingDate: cardState.weddingDate
+          weddingDate: cardState.weddingDate,
+          cardState: editableCardSnapshot,
+          template: currentTemplate,
+          sourcePhotoDataUrl
         })
       });
 
@@ -1400,6 +1502,8 @@ export default function App() {
         onUploadFile={handleUploadFile}
         onOpenGuide={() => setIsGuideModalOpen(true)}
         onOpenTemplateStudio={() => setIsTemplateModalOpen(true)}
+        onOpenPrintLayoutStudio={() => setIsPrintLayoutModalOpen(true)}
+        printQueueWaitingCount={waitingPrintCopies}
         onOpenGuestDisplayModal={() => setIsGuestDisplayModalOpen(true)}
         isGuestScreenConnected={isGuestScreenConnected}
         isSimulating={isSimulating}
@@ -1430,6 +1534,9 @@ export default function App() {
             onStartCountdown={handleStartCountdown}
             onInstantCapture={captureLiveFrame}
             cameraError={cameraError}
+            gestureCaptureEnabled={gestureCaptureEnabled}
+            onToggleGestureCapture={handleToggleGestureCapture}
+            gestureState={operatorGestureState}
           />
         </section>
 
@@ -1499,6 +1606,15 @@ export default function App() {
         template={currentTemplate}
         photoImage={photoImage}
         videoElement={isUsingSimulatedStream ? simCanvasRef.current : videoRef.current}
+      />
+
+      <PrintLayoutModal
+        isOpen={isPrintLayoutModalOpen}
+        onClose={() => setIsPrintLayoutModalOpen(false)}
+        recentCards={recentCards}
+        onRefreshCards={fetchRecentCards}
+        queueEntries={printQueue}
+        onRefreshQueue={fetchPrintQueue}
       />
 
       <SetupGuideModal

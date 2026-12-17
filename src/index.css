@@ -542,13 +542,24 @@ input[type="range"]::-webkit-slider-thumb:hover {
   }
 }
 
-@keyframes packTopFlyOff {
+@keyframes packTopFlyOffRight {
   0% {
-    transform: translate(0px, 0px) rotate(0deg) scale(1);
+    transform: translate(0px, -16px) rotate(-18deg) scale(1);
     opacity: 1;
   }
   100% {
-    transform: translate(140px, -130px) rotate(28deg) scale(0.92);
+    transform: translate(190px, -165px) rotate(42deg) scale(0.86);
+    opacity: 0;
+  }
+}
+
+@keyframes packTopFlyOffLeft {
+  0% {
+    transform: translate(0px, -16px) rotate(18deg) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-190px, -165px) rotate(-42deg) scale(0.86);
     opacity: 0;
   }
 }
@@ -558,44 +569,98 @@ input[type="range"]::-webkit-slider-thumb:hover {
     transform: translateY(0px) scale(1);
     opacity: 1;
   }
+  28% {
+    transform: translateY(14px) scale(0.98);
+    opacity: 1;
+  }
   100% {
-    transform: translateY(150px) scale(0.9);
+    transform: translateY(195px) scale(0.88);
     opacity: 0;
+  }
+}
+
+@keyframes packLightBeam {
+  0% {
+    transform: translateX(-50%) scaleY(0.1) scaleX(0.5);
+    opacity: 0;
+  }
+  30% {
+    transform: translateX(-50%) scaleY(1.05) scaleX(1.1);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateX(-50%) scaleY(1.35) scaleX(1.6);
+    opacity: 0;
+  }
+}
+
+@keyframes packCardEmerge {
+  0% {
+    transform: translateY(48px) scale(0.72) rotateY(180deg);
+    opacity: 0;
+  }
+  35% {
+    transform: translateY(-28px) scale(0.94) rotateY(90deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-54px) scale(1.06) rotateY(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes packSparkFly {
+  0% {
+    transform: translate(0px, 0px) scale(1) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--spark-x, 40px), var(--spark-y, -40px)) scale(0.15) rotate(160deg);
+    opacity: 0;
+  }
+}
+
+@keyframes packFoilSheen {
+  0% {
+    transform: translateX(-140%) skewX(-24deg);
+  }
+  45%, 100% {
+    transform: translateX(240%) skewX(-24deg);
   }
 }
 
 @keyframes packGodRays {
   0% {
-    transform: rotate(0deg) scale(0.4);
+    transform: rotate(0deg) scale(0.35);
     opacity: 0;
   }
   25% {
-    opacity: 0.95;
+    opacity: 1;
   }
   100% {
-    transform: rotate(75deg) scale(1.35);
+    transform: rotate(90deg) scale(1.45);
     opacity: 0;
   }
 }
 
 @keyframes packShockwave {
   0% {
-    transform: scale(0.25);
+    transform: scale(0.2);
     opacity: 0.95;
   }
   100% {
-    transform: scale(2.1);
+    transform: scale(2.35);
     opacity: 0;
   }
 }
 
 @keyframes packCardRise {
   0% {
-    transform: translateY(72px) scale(0.68) rotateY(16deg);
+    transform: translateY(44px) scale(0.76) rotateY(22deg);
     opacity: 0;
   }
-  55% {
-    transform: translateY(-10px) scale(1.05) rotateY(-4deg);
+  58% {
+    transform: translateY(-8px) scale(1.04) rotateY(-5deg);
     opacity: 1;
   }
   100% {
@@ -606,16 +671,16 @@ input[type="range"]::-webkit-slider-thumb:hover {
 
 @keyframes swipeGuidePulse {
   0% {
-    transform: translateX(-8px);
-    opacity: 0.45;
+    transform: translateX(-6px);
+    opacity: 0.55;
   }
   50% {
-    transform: translateX(8px);
+    transform: translateX(12px);
     opacity: 1;
   }
   100% {
-    transform: translateX(-8px);
-    opacity: 0.45;
+    transform: translateX(-6px);
+    opacity: 0.55;
   }
 }
 
@@ -623,12 +688,32 @@ input[type="range"]::-webkit-slider-thumb:hover {
   animation: packFloat 3s ease-in-out infinite;
 }
 
-.animate-pack-top-fly {
-  animation: packTopFlyOff 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.animate-pack-top-fly-right {
+  animation: packTopFlyOffRight 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-pack-top-fly-left {
+  animation: packTopFlyOffLeft 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .animate-pack-body-drop {
-  animation: packBodyDrop 0.65s cubic-bezier(0.55, 0, 1, 0.45) 0.12s forwards;
+  animation: packBodyDrop 0.72s cubic-bezier(0.55, 0, 1, 0.45) 0.14s forwards;
+}
+
+.animate-pack-light-beam {
+  animation: packLightBeam 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-pack-card-emerge {
+  animation: packCardEmerge 0.72s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
+}
+
+.animate-pack-spark {
+  animation: packSparkFly var(--spark-dur, 0.65s) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-pack-foil-sheen {
+  animation: packFoilSheen 3.6s ease-in-out infinite;
 }
 
 .animate-pack-god-rays {
@@ -636,7 +721,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
 }
 
 .animate-pack-shockwave {
-  animation: packShockwave 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: packShockwave 0.78s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-pack-card-rise {

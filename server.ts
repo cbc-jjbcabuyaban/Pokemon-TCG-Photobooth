@@ -37,10 +37,47 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : __dirname;
 const INCOMING_DIR = path.resolve(DATA_DIR, 'incoming_photos');
 const RENDERED_DIR = path.resolve(DATA_DIR, 'rendered_cards');
+const RENDERED_SOURCES_DIR = path.resolve(RENDERED_DIR, 'sources');
 const TEMPLATES_DIR = path.resolve(DATA_DIR, 'templates');
 const TEMPLATES_OVERLAYS_DIR = path.resolve(TEMPLATES_DIR, 'overlays');
 const WIFI_CONFIG_PATH = path.resolve(DATA_DIR, 'wifi_config.json');
 const COUNTER_PATH = path.resolve(DATA_DIR, 'card_counter.json');
+const PRINT_QUEUE_PATH = path.resolve(DATA_DIR, 'print_queue.json');
+const MAX_PRINT_COPIES = 9;
+
+type PrintQueueStatus = 'waiting' | 'printed' | 'claimed';
+
+interface PrintQueueEntry {
+  id: string;
+  filename: string;
+  guestName: string;
+  sequenceNumber: string;
+  imageUrl: string;
+  copies: number; // copies the guest requested
+  remaining: number; // copies still to be plotted onto a sheet
+  status: PrintQueueStatus;
+  createdAt: number;
+  printedAt?: number;
+  claimedAt?: number;
+}
+
+function readPrintQueue(): PrintQueueEntry[] {
+  try {
+    if (fs.existsSync(PRINT_QUEUE_PATH)) {
+      const raw = JSON.parse(fs.readFileSync(PRINT_QUEUE_PATH, 'utf-8'));
+      if (Array.isArray(raw)) return raw as PrintQueueEntry[];
+    }
+  } catch {}
+  return [];
+}
+
+function writePrintQueue(entries: PrintQueueEntry[]) {
+  try {
+    fs.writeFileSync(PRINT_QUEUE_PATH, JSON.stringify(entries, null, 2));
+  } catch (err) {
+    console.warn('Could not persist print_queue.json:', err);
+  }
+}
 const CERTS_DIR = path.resolve(DATA_DIR, 'certs');
 
 interface CardCounterConfig {
@@ -349,6 +386,9 @@ if (!fs.existsSync(INCOMING_DIR)) {
 }
 if (!fs.existsSync(RENDERED_DIR)) {
   fs.mkdirSync(RENDERED_DIR, { recursive: true });
+}
+if (!fs.existsSync(RENDERED_SOURCES_DIR)) {
+  fs.mkdirSync(RENDERED_SOURCES_DIR, { recursive: true });
 }
 if (!fs.existsSync(TEMPLATES_DIR)) {
   fs.mkdirSync(TEMPLATES_DIR, { recursive: true });
@@ -781,7 +821,19 @@ app.post('/api/photos/upload', (req: Request, res: Response) => {
 // Save rendered 300 DPI card to ./rendered_cards/
 app.post('/api/cards/save', (req: Request, res: Response) => {
   try {
-    const { filename, dataUrl, guestName, templateId, sequenceNumber, quote, coupleNames, weddingDate } = req.body;
+    const {
+      filename,
+      dataUrl,
+      guestName,
+      templateId,
+      sequenceNumber,
+      quote,
+      coupleNames,
+      weddingDate,
+      cardState,
+      template,
+      sourcePhotoDataUrl
+    } = req.body;
     if (!dataUrl || !filename) {
       return res.status(400).json({ error: 'Missing dataUrl or filename' });
     }
@@ -797,6 +849,29 @@ app.post('/api/cards/save', (req: Request, res: Response) => {
 
     fs.writeFileSync(targetPath, buffer);
 
+    // If a raw/unframed source photo data URL was provided (e.g. webcam/chroma capture),
+    // persist it in ./rendered_cards/sources/ so guest phones can pan/zoom/rotate it cleanly.
+    let storedCardState = cardState && typeof cardState === 'object' ? { ...cardState } : undefined;
+    const rawSource =
+      typeof sourcePhotoDataUrl === 'string' && sourcePhotoDataUrl.startsWith('data:image/')
+        ? sourcePhotoDataUrl
+        : typeof storedCardState?.photoUrl === 'string' && storedCardState.photoUrl.startsWith('data:image/')
+        ? storedCardState.photoUrl
+        : null;
+
+    if (rawSource) {
+      const srcMatch = rawSource.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
+      if (srcMatch && srcMatch.length === 3) {
+        const ext = srcMatch[1].toLowerCase().includes('jpeg') || srcMatch[1].toLowerCase().includes('jpg') ? 'jpg' : 'png';
+        const baseName = safeFilename.replace(/\.[^.]+$/, '');
+        const sourceFilename = `${baseName}_source.${ext}`;
+        fs.writeFileSync(path.join(RENDERED_SOURCES_DIR, sourceFilename), Buffer.from(srcMatch[2], 'base64'));
+        if (storedCardState) {
+          storedCardState.photoUrl = `/rendered_cards/sources/${encodeURIComponent(sourceFilename)}`;
+        }
+      }
+    }
+
     // Update persisted collector number counter (supports Secret Rare mode when num > setTotal)
     const counter = readCardCounter();
     const usedSeq = (typeof sequenceNumber === 'string' && sequenceNumber.trim())
@@ -808,7 +883,7 @@ app.post('/api/cards/save', (req: Request, res: Response) => {
     const nextTotal = parsed ? parsed.total : counter.setTotal;
     writeCardCounter({ nextNumber: nextNum, setTotal: nextTotal });
 
-    // Save lightweight JSON meta alongside (also powers Digital Guestbook & Pokédex Gallery)
+    // Save JSON meta alongside (powers Digital Guestbook, Pokédex Gallery, and QR Mobile Editor)
     const metaPath = path.join(RENDERED_DIR, `${safeFilename}.json`);
     fs.writeFileSync(
       metaPath,
@@ -822,6 +897,8 @@ app.post('/api/cards/save', (req: Request, res: Response) => {
           quote: typeof quote === 'string' ? quote : '',
           coupleNames: typeof coupleNames === 'string' ? coupleNames : '',
           weddingDate: typeof weddingDate === 'string' ? weddingDate : '',
+          cardState: storedCardState,
+          template: template && typeof template === 'object' ? template : undefined,
           timestamp: Date.now(),
           size: buffer.length
         },
@@ -840,6 +917,267 @@ app.post('/api/cards/save', (req: Request, res: Response) => {
       nextNumber: nextNum,
       setTotal: nextTotal
     });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Load editable card metadata & locked frame config for guest mobile editor (/edit?card=:filename)
+app.get('/api/cards/edit/:filename', (req: Request, res: Response) => {
+  try {
+    const safeFilename = path.basename(req.params.filename);
+    const targetPath = path.join(RENDERED_DIR, safeFilename);
+    const metaPath = path.join(RENDERED_DIR, `${safeFilename}.json`);
+
+    if (!fs.existsSync(targetPath)) {
+      return res.status(404).json({ error: 'Card not found' });
+    }
+
+    let meta: any = {};
+    if (fs.existsSync(metaPath)) {
+      try {
+        meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+      } catch {}
+    }
+
+    const encoded = encodeURIComponent(safeFilename);
+    const existingQueueEntry = readPrintQueue().find((e) => e.filename === safeFilename) || null;
+    res.json({
+      filename: safeFilename,
+      imageUrl: `/rendered_cards/${encoded}`,
+      downloadUrl: `/api/cards/download/${encoded}`,
+      guestName: meta.guestName || 'Guest',
+      templateId: meta.templateId || 'classic',
+      sequenceNumber: meta.sequenceNumber || '',
+      quote: meta.quote || '',
+      coupleNames: meta.coupleNames || '',
+      weddingDate: meta.weddingDate || '',
+      cardState: meta.cardState || null,
+      template: meta.template || null,
+      printQueueEntry: existingQueueEntry,
+      timestamp: meta.timestamp || fs.statSync(targetPath).mtimeMs
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Update an existing saved card's photo transform, event logo placement & allowed text fields (frame is strictly locked!)
+app.post('/api/cards/update/:filename', (req: Request, res: Response) => {
+  try {
+    const safeFilename = path.basename(req.params.filename);
+    const targetPath = path.join(RENDERED_DIR, safeFilename);
+    const metaPath = path.join(RENDERED_DIR, `${safeFilename}.json`);
+
+    if (!fs.existsSync(targetPath)) {
+      return res.status(404).json({ error: 'Card not found' });
+    }
+
+    const { dataUrl, cardPatch } = req.body;
+    if (!dataUrl || typeof dataUrl !== 'string') {
+      return res.status(400).json({ error: 'Missing dataUrl' });
+    }
+
+    const matches = dataUrl.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
+    if (!matches || matches.length !== 3) {
+      return res.status(400).json({ error: 'Invalid dataUrl format' });
+    }
+
+    const buffer = Buffer.from(matches[2], 'base64');
+    fs.writeFileSync(targetPath, buffer);
+
+    let existingMeta: any = {};
+    if (fs.existsSync(metaPath)) {
+      try {
+        existingMeta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+      } catch {}
+    }
+
+    // Only allow safe text, photo, and event logo placement fields — NEVER allow changing templateId or template!
+    const existingState = existingMeta.cardState && typeof existingMeta.cardState === 'object' ? { ...existingMeta.cardState } : {};
+    const patch = cardPatch && typeof cardPatch === 'object' ? cardPatch : {};
+
+    const allowedTextKeys = [
+      'guestName',
+      'hp',
+      'stage',
+      'selectedAttackIndex',
+      'customAttackDamage',
+      'customAttackDescription',
+      'flavorText',
+      'isMirrorMode'
+    ] as const;
+
+    for (const key of allowedTextKeys) {
+      if (patch[key] !== undefined) {
+        existingState[key] = patch[key];
+      }
+    }
+
+    if (typeof patch.eventLogoOffsetX === 'number' && Number.isFinite(patch.eventLogoOffsetX)) {
+      existingState.eventLogoOffsetX = Math.max(-600, Math.min(600, Math.round(patch.eventLogoOffsetX)));
+    }
+    if (typeof patch.eventLogoOffsetY === 'number' && Number.isFinite(patch.eventLogoOffsetY)) {
+      existingState.eventLogoOffsetY = Math.max(-600, Math.min(600, Math.round(patch.eventLogoOffsetY)));
+    }
+    if (typeof patch.eventLogoScale === 'number' && Number.isFinite(patch.eventLogoScale)) {
+      existingState.eventLogoScale = Math.max(0.5, Math.min(1.5, Number(patch.eventLogoScale.toFixed(2))));
+    }
+
+    if (patch.photoTransform && typeof patch.photoTransform === 'object') {
+      const pt = patch.photoTransform;
+      existingState.photoTransform = {
+        zoom: typeof pt.zoom === 'number' ? Math.max(0.5, Math.min(3.0, pt.zoom)) : existingState.photoTransform?.zoom ?? 1,
+        panX: typeof pt.panX === 'number' ? Math.max(-800, Math.min(800, pt.panX)) : existingState.photoTransform?.panX ?? 0,
+        panY: typeof pt.panY === 'number' ? Math.max(-800, Math.min(800, pt.panY)) : existingState.photoTransform?.panY ?? 0,
+        rotation: typeof pt.rotation === 'number' ? Math.max(-180, Math.min(180, pt.rotation)) : existingState.photoTransform?.rotation ?? 0
+      };
+    }
+
+    // Enforce original locked templateId & template
+    const lockedTemplateId = existingMeta.templateId || existingState.templateId || 'classic';
+    existingState.templateId = lockedTemplateId;
+
+    const updatedMeta = {
+      ...existingMeta,
+      filename: safeFilename,
+      templateId: lockedTemplateId,
+      guestName: typeof existingState.guestName === 'string' && existingState.guestName.trim()
+        ? existingState.guestName.trim()
+        : existingMeta.guestName || 'Guest',
+      quote: typeof existingState.customAttackDescription === 'string'
+        ? existingState.customAttackDescription
+        : existingMeta.quote || '',
+      cardState: existingState,
+      updatedAt: Date.now(),
+      size: buffer.length
+    };
+
+    fs.writeFileSync(metaPath, JSON.stringify(updatedMeta, null, 2));
+
+    res.json({
+      success: true,
+      filename: safeFilename,
+      url: `/rendered_cards/${encodeURIComponent(safeFilename)}?t=${Date.now()}`,
+      downloadUrl: `/api/cards/download/${encodeURIComponent(safeFilename)}`
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// PRINT QUEUE: guests confirm copies from their phone; the master screen plots them into the sheet grid
+// -------------------------------------------------------------
+app.get('/api/print-queue', (_req: Request, res: Response) => {
+  res.json({ entries: readPrintQueue() });
+});
+
+app.post('/api/print-queue', (req: Request, res: Response) => {
+  try {
+    const safeFilename = path.basename(String(req.body?.filename || ''));
+    if (!safeFilename || !fs.existsSync(path.join(RENDERED_DIR, safeFilename))) {
+      return res.status(404).json({ error: 'Card not found' });
+    }
+
+    const entries = readPrintQueue();
+    // Block reprinting or sending a second print request for a card already in the queue/printed/claimed
+    const alreadySent = entries.find((e) => e.filename === safeFilename);
+    if (alreadySent) {
+      return res.status(409).json({
+        error: 'This card has already been sent to print. Ask the booth attendant if you need a reprint.',
+        entry: alreadySent
+      });
+    }
+
+    // Multiple copies are only allowed for group photos (2+ people); solo photos are strictly limited to 1 copy
+    const peopleCount = Math.max(1, Math.min(MAX_PRINT_COPIES, parseInt(String(req.body?.peopleCount), 10) || 1));
+    const maxAllowedCopies = peopleCount >= 2 ? Math.min(MAX_PRINT_COPIES, peopleCount) : 1;
+    const copies = Math.max(1, Math.min(maxAllowedCopies, parseInt(String(req.body?.copies), 10) || 1));
+
+    let guestName = 'Guest';
+    let sequenceNumber = '';
+    const metaPath = path.join(RENDERED_DIR, `${safeFilename}.json`);
+    if (fs.existsSync(metaPath)) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+        if (meta.guestName) guestName = meta.guestName;
+        if (meta.sequenceNumber) sequenceNumber = meta.sequenceNumber;
+      } catch {}
+    }
+
+    const imageUrl = `/rendered_cards/${encodeURIComponent(safeFilename)}?v=${Date.now()}`;
+    const entry: PrintQueueEntry = {
+      id: `pq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      filename: safeFilename,
+      guestName,
+      sequenceNumber,
+      imageUrl,
+      copies,
+      remaining: copies,
+      status: 'waiting',
+      createdAt: Date.now()
+    };
+    entries.push(entry);
+    writePrintQueue(entries);
+    res.json({ success: true, entry, waitingAhead: entries.filter((e) => e.status === 'waiting' && e.createdAt < entry.createdAt).length });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Master screen reports how many copies of each entry were just printed on a sheet
+app.post('/api/print-queue/consume', (req: Request, res: Response) => {
+  try {
+    const counts = req.body?.counts && typeof req.body.counts === 'object' ? req.body.counts : {};
+    const entries = readPrintQueue();
+    for (const e of entries) {
+      const n = parseInt(String(counts[e.id]), 10);
+      if (!n || n < 1 || e.status !== 'waiting') continue;
+      e.remaining = Math.max(0, e.remaining - n);
+      if (e.remaining === 0) {
+        e.status = 'printed';
+        e.printedAt = Date.now();
+      }
+    }
+    writePrintQueue(entries);
+    res.json({ success: true, entries });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/print-queue/:id/status', (req: Request, res: Response) => {
+  try {
+    const status = String(req.body?.status || '') as PrintQueueStatus;
+    if (!['waiting', 'printed', 'claimed'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid status' });
+    }
+    const entries = readPrintQueue();
+    const entry = entries.find((e) => e.id === req.params.id);
+    if (!entry) return res.status(404).json({ error: 'Queue entry not found' });
+    entry.status = status;
+    if (status === 'printed') {
+      entry.remaining = 0;
+      entry.printedAt = entry.printedAt || Date.now();
+    } else if (status === 'claimed') {
+      entry.remaining = 0;
+      entry.claimedAt = Date.now();
+    } else {
+      entry.remaining = entry.copies;
+    }
+    writePrintQueue(entries);
+    res.json({ success: true, entry });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/print-queue/:id', (req: Request, res: Response) => {
+  try {
+    const entries = readPrintQueue().filter((e) => e.id !== req.params.id);
+    writePrintQueue(entries);
+    res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -1114,20 +1452,22 @@ app.get('/card/:filename', (req: Request, res: Response) => {
 <body>
   <h1>★ YOUR POKÉBOOTH CARD ★</h1>
   <img class="card-img" src="${imgUrl}" alt="Your PokéBooth Card" />
+  <a class="btn" href="/edit?card=${encoded}" style="background:#38bdf8;color:#0f172a;">Adjust Photo &amp; Card Text</a>
   <a class="btn" href="${dlUrl}" download="${escapeXml(safeFilename)}">Download Full 300 DPI Card</a>
   <p class="tip">On iPhone: tap Download or press and hold the card image above, then tap <strong>Save to Photos</strong>.</p>
 </body>
 </html>`);
 });
 
-// Generate QR Code data URL for guest mobile download (auto-uses LAN IP when accessed on localhost)
+// Generate QR Code data URL for guest mobile editor & download (auto-uses LAN IP when accessed on localhost)
 app.get('/api/qr/:filename', async (req: Request, res: Response) => {
   try {
     const safeFilename = path.basename(req.params.filename);
     const { baseUrl, lanIp } = resolvePublicBaseUrl(req);
-    const downloadUrl = `${baseUrl}/card/${encodeURIComponent(safeFilename)}`;
+    const editUrl = `${baseUrl}/edit?card=${encodeURIComponent(safeFilename)}`;
+    const directDownloadUrl = `${baseUrl}/card/${encodeURIComponent(safeFilename)}`;
 
-    const qrDataUrl = await QRCode.toDataURL(downloadUrl, {
+    const qrDataUrl = await QRCode.toDataURL(editUrl, {
       margin: 1,
       width: 280,
       color: {
@@ -1136,7 +1476,7 @@ app.get('/api/qr/:filename', async (req: Request, res: Response) => {
       }
     });
 
-    res.json({ qrDataUrl, downloadUrl, lanIp });
+    res.json({ qrDataUrl, downloadUrl: editUrl, editUrl, directDownloadUrl, lanIp });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
