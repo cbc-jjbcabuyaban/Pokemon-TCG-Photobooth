@@ -17,7 +17,12 @@ import {
   Search,
   Check,
   Inbox,
-  PackageCheck
+  PackageCheck,
+  Pause,
+  Play,
+  ArrowUp,
+  ArrowDown,
+  CircleAlert
 } from 'lucide-react';
 import { PrintQueueEntry, RenderedCardRecord } from '../types/card';
 import { CARD_WIDTH_PX, CARD_HEIGHT_PX } from '../utils/cardLogic';
@@ -117,6 +122,23 @@ const PRINT_PRESETS: PrintPreset[] = [
 const getCardImageUrl = (card: RenderedCardRecord): string =>
   card.url || card.filepath || `/rendered_cards/${encodeURIComponent(card.filename)}`;
 
+/** Keep the card at its trim size and extend only its outermost pixels into the bleed area. */
+const drawCardWithBleed = (ctx: CanvasRenderingContext2D, img: HTMLImageElement, x: number, y: number, width: number, height: number, bleed: number) => {
+  ctx.drawImage(img, x, y, width, height);
+  if (bleed <= 0 || !img.naturalWidth || !img.naturalHeight) return;
+  const sw = img.naturalWidth;
+  const sh = img.naturalHeight;
+  // Extend each edge from the source edge row/column. Corner pixels fill the four bleed corners.
+  ctx.drawImage(img, 0, 0, sw, 1, x, y - bleed, width, bleed);
+  ctx.drawImage(img, 0, sh - 1, sw, 1, x, y + height, width, bleed);
+  ctx.drawImage(img, 0, 0, 1, sh, x - bleed, y, bleed, height);
+  ctx.drawImage(img, sw - 1, 0, 1, sh, x + width, y, bleed, height);
+  ctx.drawImage(img, 0, 0, 1, 1, x - bleed, y - bleed, bleed, bleed);
+  ctx.drawImage(img, sw - 1, 0, 1, 1, x + width, y - bleed, bleed, bleed);
+  ctx.drawImage(img, 0, sh - 1, 1, 1, x - bleed, y + height, bleed, bleed);
+  ctx.drawImage(img, sw - 1, sh - 1, 1, 1, x + width, y + height, bleed, bleed);
+};
+
 const queueEntryToCard = (e: PrintQueueEntry): RenderedCardRecord => ({
   queueId: e.id,
   filename: e.filename,
@@ -148,6 +170,9 @@ interface PrintLayoutModalProps {
   recentCards: RenderedCardRecord[];
   onRefreshCards?: () => void;
   queueEntries?: PrintQueueEntry[];
+  printQueuePaused?: boolean;
+  onPrintQueuePausedChange?: (paused: boolean) => void;
+  cardBackArtworkUrl?: string | null;
   onRefreshQueue?: () => void;
 }
 
@@ -157,23 +182,42 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
   recentCards,
   onRefreshCards,
   queueEntries = [],
+  printQueuePaused = false,
+  onPrintQueuePausedChange,
+  cardBackArtworkUrl = null,
   onRefreshQueue
 }) => {
   const [presetId, setPresetId] = useState<string>('a4_9up');
   const [slots, setSlots] = useState<Array<RenderedCardRecord | null>>(() => Array(9).fill(null));
   const [selectedSlot, setSelectedSlot] = useState<number>(0);
   const [gapPx, setGapPx] = useState<number>(24);
+  const [bleedPx, setBleedPx] = useState<number>(12);
+  const [frontOffsetX, setFrontOffsetX] = useState(() => Number(localStorage.getItem('pokebooth_front_offset_x') || 0));
+  const [frontOffsetY, setFrontOffsetY] = useState(() => Number(localStorage.getItem('pokebooth_front_offset_y') || 0));
+  const [backOffsetX, setBackOffsetX] = useState(() => Number(localStorage.getItem('pokebooth_back_offset_x') || 0));
+  const [backOffsetY, setBackOffsetY] = useState(() => Number(localStorage.getItem('pokebooth_back_offset_y') || 0));
   const [showCropMarks, setShowCropMarks] = useState<boolean>(true);
   const [showCutBorder, setShowCutBorder] = useState<boolean>(false);
   const [sheetBg, setSheetBg] = useState<'white' | 'black'>('white');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sheetDataUrl, setSheetDataUrl] = useState<string | null>(null);
+  const [backSheetDataUrl, setBackSheetDataUrl] = useState<string | null>(null);
   const [imageTick, setImageTick] = useState<number>(0);
-  const [leftTab, setLeftTab] = useState<'queue' | 'ready' | 'all'>('queue');
+  const [leftTab, setLeftTab] = useState<'queue' | 'ready' | 'failed' | 'all'>('queue');
   const [printPrompt, setPrintPrompt] = useState<boolean>(false);
+  const [queuePauseError, setQueuePauseError] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const backImageRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    backImageRef.current = null;
+    if (!cardBackArtworkUrl) { setImageTick((t) => t + 1); return; }
+    const image = new Image(); image.crossOrigin = 'anonymous';
+    image.onload = () => { backImageRef.current = image; setImageTick((t) => t + 1); };
+    image.src = cardBackArtworkUrl;
+  }, [cardBackArtworkUrl]);
 
   const preset = useMemo(
     () => PRINT_PRESETS.find((p) => p.id === presetId) || PRINT_PRESETS[0],
@@ -283,38 +327,21 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
     const startY = Math.round((heightPx - totalGridH) / 2);
 
     const markColor = sheetBg === 'black' ? '#a1a1aa' : '#18181b';
-    const emptyStroke = sheetBg === 'black' ? '#27272a' : '#d4d4d8';
-    const emptyText = sheetBg === 'black' ? '#52525b' : '#a1a1aa';
-
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const idx = r * cols + c;
-        const x = startX + c * (drawW + gapPx);
-        const y = startY + r * (drawH + gapPx);
+        const x = startX + c * (drawW + gapPx) + frontOffsetX;
+        const y = startY + r * (drawH + gapPx) + frontOffsetY;
         const card = slots[idx];
 
         if (card) {
           const img = imageCacheRef.current.get(getCardImageUrl(card));
           if (img && img.complete && img.naturalWidth > 0) {
-            ctx.drawImage(img, x, y, drawW, drawH);
+            drawCardWithBleed(ctx, img, x, y, drawW, drawH, bleedPx);
           } else {
             ctx.fillStyle = sheetBg === 'black' ? '#18181b' : '#f4f4f5';
             ctx.fillRect(x, y, drawW, drawH);
           }
-        } else {
-          // Draw clean placeholder guide for empty slot (only light dashed box)
-          ctx.save();
-          ctx.strokeStyle = emptyStroke;
-          ctx.lineWidth = 3;
-          ctx.setLineDash([14, 10]);
-          ctx.strokeRect(x + 4, y + 4, drawW - 8, drawH - 8);
-          ctx.setLineDash([]);
-          ctx.fillStyle = emptyText;
-          ctx.font = '600 44px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(`Slot ${idx + 1}`, x + drawW / 2, y + drawH / 2);
-          ctx.restore();
         }
 
         // Optional hairline cut border around filled cards
@@ -362,7 +389,25 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
     }
 
     setSheetDataUrl(canvas.toDataURL('image/png'));
-  }, [isOpen, preset, slots, gapPx, showCropMarks, showCutBorder, sheetBg, imageTick]);
+    const backImg = backImageRef.current;
+    if (backImg?.complete && backImg.naturalWidth) {
+      const backCanvas = document.createElement('canvas'); backCanvas.width = widthPx; backCanvas.height = heightPx;
+      const backCtx = backCanvas.getContext('2d');
+      if (backCtx) {
+        backCtx.fillStyle = '#fff'; backCtx.fillRect(0, 0, widthPx, heightPx);
+        slots.forEach((card, idx) => {
+          if (!card) return;
+          // Duplex backs are viewed from the opposite side of the sheet, so reverse
+          // the column order to register each back with its front after flipping.
+          const backCol = cols - 1 - (idx % cols);
+          const x = startX + backCol * (drawW + gapPx) + backOffsetX;
+          const y = startY + Math.floor(idx / cols) * (drawH + gapPx) + backOffsetY;
+          drawCardWithBleed(backCtx, backImg, x, y, drawW, drawH, bleedPx);
+        });
+        setBackSheetDataUrl(backCanvas.toDataURL('image/png'));
+      }
+    } else setBackSheetDataUrl(null);
+  }, [isOpen, preset, slots, gapPx, bleedPx, frontOffsetX, frontOffsetY, backOffsetX, backOffsetY, showCropMarks, showCutBorder, sheetBg, imageTick, cardBackArtworkUrl]);
 
   const handleAssignCard = useCallback(
     (card: RenderedCardRecord) => {
@@ -424,6 +469,10 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
     () => queueEntries.filter((e) => e.status === 'printed').sort((a, b) => (b.printedAt || 0) - (a.printedAt || 0)),
     [queueEntries]
   );
+  const failedEntries = useMemo(
+    () => queueEntries.filter((e) => e.status === 'failed').sort((a, b) => (b.failedAt || 0) - (a.failedAt || 0)),
+    [queueEntries]
+  );
   const waitingCopies = waitingEntries.reduce((sum, e) => sum + e.remaining, 0);
   const sheetQueueCount = slots.filter((s) => s?.queueId).length;
 
@@ -468,6 +517,43 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
     [onRefreshQueue]
   );
 
+  const setQueuePaused = useCallback(async (paused: boolean) => {
+    const previous = printQueuePaused;
+    setQueuePauseError(null);
+    onPrintQueuePausedChange?.(paused);
+    try {
+      const response = await fetch('/api/print-queue/pause', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paused })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.paused !== paused) {
+        throw new Error(data.error || `Could not ${paused ? 'pause' : 'resume'} the print queue.`);
+      }
+    } catch (error) {
+      onPrintQueuePausedChange?.(previous);
+      setQueuePauseError(error instanceof Error ? error.message : 'Could not update the print queue.');
+    }
+    onRefreshQueue?.();
+  }, [printQueuePaused, onPrintQueuePausedChange, onRefreshQueue]);
+
+  const moveQueueEntry = useCallback(async (id: string, direction: -1 | 1) => {
+    const ids = waitingEntries.map((entry) => entry.id);
+    const index = ids.indexOf(id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= ids.length) return;
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    try {
+      await fetch('/api/print-queue/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids })
+      });
+    } catch {}
+    onRefreshQueue?.();
+  }, [waitingEntries, onRefreshQueue]);
+
   const removeEntry = useCallback(
     async (id: string) => {
       try {
@@ -489,11 +575,12 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
     link.click();
   }, [preset.id]);
 
-  const handlePrintSheet = useCallback(() => {
+  const handlePrintSheet = useCallback((side: 'front' | 'back' | 'both' = 'both') => {
     const canvas = canvasRef.current;
-    const dataUrl = canvas ? canvas.toDataURL('image/png') : sheetDataUrl;
+    const frontUrl = canvas ? canvas.toDataURL('image/png') : sheetDataUrl;
+    const dataUrl = side === 'back' ? backSheetDataUrl : frontUrl;
     if (!dataUrl) return;
-    setPrintPrompt(true);
+    if (side !== 'back') setPrintPrompt(true);
 
     // Print via an isolated hidden iframe so the main app's `.operator-ui { display: none }`
     // print rule never hides the sheet, and `@page` matches the exact selected paper preset.
@@ -537,10 +624,14 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
       height: 100%;
       object-fit: contain;
     }
+    .back-page { page-break-before: always; break-before: page; }
   </style>
 </head>
 <body>
-  <img id="sheet" src="${dataUrl}" alt="PokéBooth Print Sheet" />
+  ${side === 'both' ? `<img src="${frontUrl}" alt="PokéBooth Front Sheet" />` : ''}
+  ${side === 'both' && backSheetDataUrl ? `<img class="back-page" src="${backSheetDataUrl}" alt="PokéBooth Back Sheet" />` : ''}
+  ${side === 'front' ? `<img src="${frontUrl}" alt="PokéBooth Front Sheet" />` : ''}
+  ${side === 'back' ? `<img src="${backSheetDataUrl}" alt="PokéBooth Back Sheet" />` : ''}
 </body>
 </html>`);
     doc.close();
@@ -560,14 +651,9 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
       }
     };
 
-    const img = doc.getElementById('sheet') as HTMLImageElement | null;
-    if (img && !img.complete) {
-      img.onload = triggerPrint;
-      img.onerror = cleanup;
-    } else {
-      setTimeout(triggerPrint, 60);
-    }
-  }, [sheetDataUrl, preset.pageSizeCss, sheetBg]);
+    const images = Array.from(doc.images);
+    Promise.all(images.map((img) => img.complete ? Promise.resolve() : new Promise<void>((resolve) => { img.onload = () => resolve(); img.onerror = () => resolve(); }))).then(triggerPrint);
+  }, [sheetDataUrl, backSheetDataUrl, preset.pageSizeCss, sheetBg]);
 
   const filteredCards = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -616,13 +702,25 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={handlePrintSheet}
+              onClick={() => handlePrintSheet('front')}
               disabled={filledCount === 0}
               className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-40 transition-colors shadow"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>Print Sheet</span>
+              <span>Print Front</span>
             </button>
+            {backSheetDataUrl && (
+              <button
+                type="button"
+                onClick={() => handlePrintSheet('back')}
+                disabled={filledCount === 0}
+                className="h-9 px-3 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-40 transition-colors shadow"
+                title="Print only the uploaded back artwork"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Back Only</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -639,10 +737,11 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
           {/* LEFT: Saved Cards Library */}
           <aside className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-zinc-800 bg-[#0e1016] flex flex-col min-h-0 max-h-[28vh] lg:max-h-none">
             {/* Tabs: guest print queue / printed & awaiting claim / all saved cards */}
-            <div className="grid grid-cols-3 gap-1 p-2 border-b border-zinc-800/80 shrink-0">
+            <div className="grid grid-cols-4 gap-1 p-2 border-b border-zinc-800/80 shrink-0">
               {([
                 { id: 'queue', label: `Queue (${waitingCopies})` },
                 { id: 'ready', label: `Claim (${readyEntries.length})` },
+                { id: 'failed', label: `Failed (${failedEntries.length})` },
                 { id: 'all', label: 'All Cards' }
               ] as const).map((t) => (
                 <button
@@ -663,6 +762,15 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
             {/* QUEUE TAB: copies guests confirmed from their phones, oldest first */}
             {leftTab === 'queue' && (
               <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setQueuePaused(!printQueuePaused)}
+                  className={`w-full flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold cursor-pointer ${printQueuePaused ? 'bg-emerald-950 text-emerald-200 border border-emerald-700' : 'bg-amber-950/60 text-amber-200 border border-amber-800'}`}
+                >
+                  {printQueuePaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                  {printQueuePaused ? 'Resume guest requests' : 'Pause guest requests'}
+                </button>
+                {queuePauseError && <p role="alert" className="text-[10px] text-rose-300">{queuePauseError}</p>}
                 {waitingEntries.length === 0 ? (
                   <div className="text-center py-8 space-y-2">
                     <Inbox className="w-6 h-6 text-zinc-600 mx-auto" />
@@ -684,6 +792,10 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
                       <span className="px-2 py-1 rounded-lg bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[11px] font-bold shrink-0">
                         ×{e.remaining}
                       </span>
+                      <div className="flex flex-col gap-0.5 shrink-0">
+                        <button type="button" onClick={() => moveQueueEntry(e.id, -1)} disabled={waitingEntries[0]?.id === e.id} className="p-0.5 rounded text-zinc-400 hover:text-white disabled:opacity-20 cursor-pointer disabled:cursor-default" title="Move earlier"><ArrowUp className="w-3 h-3" /></button>
+                        <button type="button" onClick={() => moveQueueEntry(e.id, 1)} disabled={waitingEntries[waitingEntries.length - 1]?.id === e.id} className="p-0.5 rounded text-zinc-400 hover:text-white disabled:opacity-20 cursor-pointer disabled:cursor-default" title="Move later"><ArrowDown className="w-3 h-3" /></button>
+                      </div>
                       <button
                         type="button"
                         onClick={() => removeEntry(e.id)}
@@ -735,6 +847,23 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
                     </div>
                   ))
                 )}
+              </div>
+            )}
+
+            {leftTab === 'failed' && (
+              <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+                {failedEntries.length === 0 ? (
+                  <div className="text-center py-8 space-y-2"><Check className="w-6 h-6 text-zinc-600 mx-auto" /><p className="text-xs text-zinc-500">No failed prints.</p></div>
+                ) : failedEntries.map((e) => (
+                  <div key={e.id} className="rounded-xl bg-rose-950/20 border border-rose-900/70 p-2.5 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <CircleAlert className="w-4 h-4 text-rose-300 shrink-0" />
+                      <div className="min-w-0 flex-1"><p className="text-xs text-zinc-100 truncate">{e.guestName} <span className="font-mono text-amber-300">{seqShort(e.sequenceNumber)}</span></p><p className="text-[10px] text-rose-200/80">{e.failureReason || 'Printing failed'}</p></div>
+                      <span className="text-[10px] text-zinc-400">×{e.remaining || e.copies}</span>
+                    </div>
+                    <div className="flex gap-2"><button type="button" onClick={() => setEntryStatus(e.id, 'waiting')} className="flex-1 rounded-lg bg-amber-400 px-2 py-1.5 text-[11px] font-bold text-black cursor-pointer">Retry</button><button type="button" onClick={() => removeEntry(e.id)} className="rounded-lg bg-zinc-800 px-2 py-1.5 text-[11px] text-zinc-300 cursor-pointer">Dismiss</button></div>
+                  </div>
+                ))}
               </div>
             )}
 
@@ -863,6 +992,7 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
               <p className="text-[10px] text-zinc-500 leading-relaxed">
                 Copies fill the grid oldest first. After printing, mark them printed so the next batch starts fresh.
               </p>
+              {cardBackArtworkUrl && <p className="text-[10px] text-sky-200 leading-relaxed">Front and back print as separate jobs. Use Print Back Only to print just the uploaded backs.</p>}
             </div>
 
             {/* Paper Preset */}
@@ -971,6 +1101,22 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
 
             {/* Spacing & Cut Guides */}
             <div className="space-y-3 pt-2 border-t border-zinc-800">
+              <div className="space-y-2 rounded-xl border border-sky-800/70 bg-sky-950/20 p-2.5">
+                <p className="text-[11px] font-bold text-sky-200">Printer alignment calibration</p>
+                <p className="text-[10px] text-zinc-500">Adjust card placement on the printed sheet. Front and back offsets are saved on this booth.</p>
+                {([
+                  ['Front X', frontOffsetX, setFrontOffsetX, 'pokebooth_front_offset_x'],
+                  ['Front Y', frontOffsetY, setFrontOffsetY, 'pokebooth_front_offset_y'],
+                  ...(cardBackArtworkUrl ? [['Back X', backOffsetX, setBackOffsetX, 'pokebooth_back_offset_x'], ['Back Y', backOffsetY, setBackOffsetY, 'pokebooth_back_offset_y']] as const : [])
+                ] as const).map(([label, value, setter, key]) => (
+                  <label key={label} className="grid grid-cols-[50px_1fr_42px] items-center gap-2 text-[10px] text-zinc-300">
+                    <span>{label}</span>
+                    <input type="range" min={-60} max={60} step={1} value={value} onChange={(e) => { const next = Number(e.target.value); setter(next); localStorage.setItem(key, String(next)); }} className="w-full accent-sky-400" />
+                    <span className="text-right font-mono">{value}px</span>
+                  </label>
+                ))}
+                <button type="button" onClick={() => { setFrontOffsetX(0); setFrontOffsetY(0); setBackOffsetX(0); setBackOffsetY(0); ['pokebooth_front_offset_x','pokebooth_front_offset_y','pokebooth_back_offset_x','pokebooth_back_offset_y'].forEach((key) => localStorage.removeItem(key)); }} className="text-[10px] text-sky-300 hover:text-sky-100">Reset alignment</button>
+              </div>
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-zinc-300 font-medium">Card Spacing (Gap)</span>
@@ -985,6 +1131,15 @@ export const PrintLayoutModal: React.FC<PrintLayoutModalProps> = ({
                   onChange={(e) => setGapPx(parseInt(e.target.value, 10))}
                   className="w-full accent-amber-400"
                 />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-zinc-300 font-medium">Bleed beyond cut line</span>
+                  <span className="font-mono text-amber-300 text-[11px]">{bleedPx}px</span>
+                </div>
+                <input type="range" min={0} max={36} step={2} value={bleedPx} onChange={(e) => setBleedPx(parseInt(e.target.value, 10))} className="w-full accent-amber-400" />
+                <p className="text-[10px] text-zinc-500">Keeps the card at trim size and extends only its edge pixels beyond the crop marks.</p>
               </div>
 
               <label className="flex items-center justify-between text-xs text-zinc-300 cursor-pointer select-none">

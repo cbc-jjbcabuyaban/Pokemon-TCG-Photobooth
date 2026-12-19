@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { CardState, CardTemplateConfig } from '../types/card';
 import { CARD_CORNER_RADIUS_CSS, CARD_WIDTH_PX, CARD_HEIGHT_PX } from '../utils/cardLogic';
 import { renderCardToCanvas } from '../utils/canvasRenderer';
+import { BoosterPack3D } from './BoosterPack3D';
 import { Sparkles, ArrowRight, X, ChevronRight, ChevronLeft } from 'lucide-react';
 
 interface BoosterPackModalProps {
@@ -337,8 +338,8 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
       setPhase('revealed');
       setTilt({ rx: 0, ry: 0, glareX: 50, glareY: 50 });
       if (soundEnabled) playPullFanfare();
-      setTimeout(() => setShowFlash(false), 280);
-    }, 840);
+      setTimeout(() => setShowFlash(false), 180);
+    }, 1180);
   };
 
   // Smooth animated rip when tapping the fallback button (so tapping still feels juicy!)
@@ -349,11 +350,13 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
     setRipDir('ltr');
     lastTickStepRef.current = 0;
     const start = performance.now();
-    const dur = 280;
+    const dur = 420;
 
     const stepAnim = (now: number) => {
       const p = Math.min(1, (now - start) / dur);
-      const eased = 1 - Math.pow(1 - p, 2);
+      const eased = p < 0.78
+        ? (1 - Math.pow(1 - p / 0.78, 2.4)) * 0.72
+        : 0.72 + (1 - Math.pow(1 - (p - 0.78) / 0.22, 1.6)) * 0.28;
       setRipProgress(eased);
       const tickStep = Math.floor(eased * 7);
       if (tickStep > lastTickStepRef.current) {
@@ -468,25 +471,13 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
     >
       {/* Golden burst flash on reveal */}
       {showFlash && (
-        <div className="fixed inset-0 z-[60] bg-amber-100/92 pointer-events-none transition-opacity duration-200" />
+        <div className="fixed inset-0 z-[60] bg-amber-100/65 pointer-events-none animate-pack-flash" />
       )}
 
       <div
         onClick={(e) => e.stopPropagation()}
         className="relative w-full max-w-md bg-[#0d121d]/96 border-4 border-black outline-2 outline-[#ffcb05] rounded-3xl shadow-[10px_10px_0_#000] p-5 sm:p-7 flex flex-col items-center text-center gap-4 overflow-hidden"
       >
-        {/* Close button: only available before ripping the pack */}
-        {phase === 'sealed' && !isAutoRipping && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close booster pack"
-            className="absolute top-3.5 right-3.5 z-30 w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-zinc-200 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        )}
-
         {phase !== 'revealed' ? (
           <>
             <div className="space-y-1.5 pr-6 pl-6 relative z-20">
@@ -509,29 +500,19 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
               onPointerMove={phase === 'sealed' && !isDragging ? handle3DTiltMove : undefined}
               onPointerLeave={reset3DTilt}
             >
-              {/* Burst FX: God-rays, vertical prismatic light beam, shockwave, radial sparks & emerging card */}
+              {/* Compact reveal glow, a few sparks, and the emerging card */}
               {phase === 'burst' && (
                 <>
                   <div
-                    className="absolute inset-[-70px] rounded-full pointer-events-none animate-pack-god-rays z-10"
+                    className="absolute left-1/2 top-[40%] w-36 h-44 -translate-x-1/2 -translate-y-1/2 rounded-full pointer-events-none animate-pack-reveal-halo z-10"
                     style={{
-                      background:
-                        'repeating-conic-gradient(from 0deg, rgba(255,203,5,0.72) 0deg 9deg, rgba(56,189,248,0.28) 9deg 14deg, transparent 14deg 24deg)'
+                      background: 'radial-gradient(ellipse, rgba(253,224,71,0.34) 0%, rgba(56,189,248,0.16) 42%, transparent 74%)',
+                      filter: 'blur(12px)'
                     }}
                   />
-                  {/* Vertical light beam erupting upward from the open pouch */}
-                  <div
-                    className="absolute left-1/2 bottom-16 w-40 h-80 rounded-full pointer-events-none animate-pack-light-beam z-20 blur-md"
-                    style={{
-                      transformOrigin: '50% 100%',
-                      background:
-                        'linear-gradient(0deg, rgba(255,255,255,0.95) 0%, rgba(253,224,71,0.85) 35%, rgba(56,189,248,0.5) 75%, transparent 100%)'
-                    }}
-                  />
-                  <div className="absolute w-44 h-44 rounded-full border-4 border-amber-300 shadow-[0_0_44px_#fde047] pointer-events-none animate-pack-shockwave z-20" />
 
-                  {/* Radial starlight burst sparks */}
-                  {BURST_SPARKS.map((sp) => (
+                  {/* A small handful of sparks flick outward without a large radial burst */}
+                  {BURST_SPARKS.slice(0, 7).map((sp) => (
                     <div
                       key={sp.id}
                       className="absolute left-1/2 top-[34%] rounded-sm pointer-events-none animate-pack-spark z-40"
@@ -549,7 +530,7 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
 
                   {/* Glowing mystery card emerging upward from inside the pack */}
                   <div
-                    className="absolute z-30 w-44 sm:w-48 aspect-[63/88] rounded-2xl border-2 border-amber-200 shadow-[0_0_42px_rgba(253,224,71,0.95)] pointer-events-none animate-pack-card-emerge flex items-center justify-center overflow-hidden"
+                    className="absolute z-30 w-44 sm:w-48 aspect-[63/88] rounded-2xl border border-amber-100/80 shadow-[0_0_14px_rgba(253,224,71,0.34),0_0_28px_rgba(56,189,248,0.16)] pointer-events-none animate-pack-card-emerge flex items-center justify-center overflow-hidden"
                     style={{
                       background:
                         'linear-gradient(135deg, #fef08a 0%, #ffffff 35%, #38bdf8 70%, #f472b6 100%)'
@@ -562,7 +543,7 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
 
               {/* The 3D Foil Pack */}
               <div
-                className={`relative w-52 sm:w-56 h-[320px] sm:h-[356px] select-none ${
+                className={`hidden relative w-52 sm:w-56 h-[320px] sm:h-[356px] select-none ${
                   phase === 'sealed' && !isDragging && !isAutoRipping ? 'animate-pack-float' : ''
                 }`}
                 style={{
@@ -693,7 +674,7 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
                 )}
 
                 {/* MAIN HOLOGRAPHIC FOIL BODY (drops away cleanly on burst!) */}
-                <div className={phase === 'burst' ? 'animate-pack-body-drop' : ''}>
+                <div className={phase === 'burst' ? 'animate-pack-body-drop' : isDragging && ripProgress > 0.08 ? 'animate-pack-tear-ripple' : ''}>
                   <div
                     className="relative z-10 w-full h-[238px] sm:h-[270px] border-x-4 border-black overflow-hidden flex flex-col items-center justify-between py-5 px-4 shadow-[0_14px_30px_rgba(0,0,0,0.65)]"
                     style={{
@@ -758,6 +739,23 @@ export const BoosterPackModal: React.FC<BoosterPackModalProps> = ({
                       background:
                         'repeating-linear-gradient(90deg, #e2e8f0 0px, #cbd5e1 4px, #94a3b8 6px, #f8fafc 10px)'
                     }}
+                  />
+                </div>
+              </div>
+              <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
+                <div className="w-60 sm:w-68 h-[340px] sm:h-[380px] pointer-events-auto">
+                  <BoosterPack3D
+                    artworkUrl={cardState.boosterPackArtworkUrl}
+                    eventLogoUrl={cardState.showEventLogo !== false ? cardState.eventLogoUrl : null}
+                    coupleNames={coupleNames}
+                    opening={phase !== 'sealed'}
+                    ripProgress={ripProgress}
+                    ripDir={ripDir}
+                    isDragging={isDragging}
+                    onPointerDown={handleTearPointerDown}
+                    onPointerMove={handleTearPointerMove}
+                    onPointerUp={handleTearPointerUp}
+                    onPointerCancel={handleTearPointerUp}
                   />
                 </div>
               </div>

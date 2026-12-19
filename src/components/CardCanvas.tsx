@@ -13,6 +13,7 @@ import {
   BASIC_SV_ENERGY_PROFILES
 } from '../utils/canvasRenderer';
 import { CARD_WIDTH_PX, CARD_HEIGHT_PX, CARD_CORNER_RADIUS_CSS } from '../utils/cardLogic';
+import { RotateCcw, ZoomIn, ZoomOut, Camera, Image as ImageIcon } from 'lucide-react';
 
 interface CardCanvasProps {
   cardState: CardState;
@@ -20,6 +21,7 @@ interface CardCanvasProps {
   photoImage: HTMLImageElement | null;
   videoElement: HTMLVideoElement | HTMLCanvasElement | null;
   onUpdateTransform: (partial: Partial<CardState['photoTransform']>) => void;
+  onResetCrop: () => void;
   renderCanvasRef: React.RefObject<HTMLCanvasElement | null>;
 }
 
@@ -29,6 +31,7 @@ export const CardCanvas: React.FC<CardCanvasProps> = ({
   photoImage,
   videoElement,
   onUpdateTransform,
+  onResetCrop,
   renderCanvasRef
 }) => {
   const [isDragging, setIsDragging] = useState(false);
@@ -171,8 +174,20 @@ export const CardCanvas: React.FC<CardCanvasProps> = ({
 
   return (
     <div className="flex flex-col items-center justify-center w-full select-none">
-      {/* Clean Card Stage */}
-      <div className="relative cursor-grab active:cursor-grabbing">
+      <div className="w-full max-w-[560px] overflow-hidden rounded-2xl border border-white/10 bg-[#10131b] shadow-[0_24px_70px_rgba(0,0,0,0.35)]">
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-white/10 bg-[#151923]">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500">Operator Preview</p>
+            <p className="text-sm font-semibold text-zinc-100 truncate">{template.name}</p>
+          </div>
+          <span className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${cardState.isLiveViewActive ? 'bg-rose-500/15 text-rose-300 border border-rose-400/25' : 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/25'}`}>
+            {cardState.isLiveViewActive ? <Camera className="w-3 h-3" /> : <ImageIcon className="w-3 h-3" />}
+            {cardState.isLiveViewActive ? 'Live camera' : photoImage ? 'Photo loaded' : 'Ready'}
+          </span>
+        </div>
+        <div className="relative flex items-center justify-center overflow-hidden px-4 py-5 sm:px-8 sm:py-7 bg-[radial-gradient(ellipse_at_center,_rgba(71,85,105,0.34),_rgba(9,11,16,0.96)_72%)]">
+          <div className="absolute inset-0 opacity-[0.13] pointer-events-none" style={{ backgroundImage: 'linear-gradient(rgba(255,255,255,.08) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.08) 1px, transparent 1px)', backgroundSize: '24px 24px' }} />
+          <div className="relative cursor-grab active:cursor-grabbing">
         <canvas
           ref={renderCanvasRef}
           width={CARD_WIDTH_PX}
@@ -183,7 +198,7 @@ export const CardCanvas: React.FC<CardCanvasProps> = ({
           onMouseLeave={handleMouseUp}
           onWheel={handleWheel}
           style={{ borderRadius: CARD_CORNER_RADIUS_CSS }}
-          className="w-[330px] sm:w-[375px] md:w-[400px] aspect-[744/1040] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)] border border-zinc-800 bg-zinc-950 block"
+          className="w-[min(68vw,330px)] sm:w-[min(42vw,375px)] md:w-[min(31vw,400px)] aspect-[744/1040] shadow-[0_18px_50px_rgba(0,0,0,0.72)] border border-white/15 bg-zinc-950 block"
         />
 
         {/* Animated Countdown Overlay (Pulses & scales sharply on 1 and 0) */}
@@ -244,12 +259,19 @@ export const CardCanvas: React.FC<CardCanvasProps> = ({
             </div>
           );
         })()}
-      </div>
+          </div>
+        </div>
 
-      {/* Subtle Single-Line Hint */}
-      <p className="mt-3 text-xs text-zinc-500 font-mono tabular-nums">
-        300 DPI · Drag photo to pan · Scroll to zoom
-      </p>
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-t border-white/10 bg-[#151923]">
+          <p className="text-[10px] text-zinc-500">300 DPI · Drag to pan · Scroll to zoom</p>
+          <div className="flex items-center gap-1.5">
+            <button type="button" title="Zoom out" onClick={() => onUpdateTransform({ zoom: Math.max(0.5, Number((cardState.photoTransform.zoom - 0.1).toFixed(2))) })} className="p-1.5 rounded-md border border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"><ZoomOut className="w-3.5 h-3.5" /></button>
+            <span className="w-10 text-center text-[10px] font-mono text-zinc-400">{Math.round(cardState.photoTransform.zoom * 100)}%</span>
+            <button type="button" title="Zoom in" onClick={() => onUpdateTransform({ zoom: Math.min(3, Number((cardState.photoTransform.zoom + 0.1).toFixed(2))) })} className="p-1.5 rounded-md border border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"><ZoomIn className="w-3.5 h-3.5" /></button>
+            <button type="button" title="Reset crop and zoom" onClick={onResetCrop} className="ml-1 p-1.5 rounded-md border border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"><RotateCcw className="w-3.5 h-3.5" /></button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

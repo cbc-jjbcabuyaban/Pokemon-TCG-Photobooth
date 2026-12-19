@@ -44,6 +44,7 @@ import {
   ArrowRight,
   ArrowLeft,
   Sparkles,
+  LayoutGrid,
   BookOpen,
   Shuffle,
   Settings,
@@ -56,7 +57,7 @@ type BgTheme = 'sky_meadow' | '8bit_overworld' | 'arena';
 type CameraMode = 'front' | 'back' | 'off';
 const CAMERA_MODES: CameraMode[] = ['front', 'back', 'off'];
 const CAMERA_MODE_LABELS: Record<CameraMode, string> = { front: 'FRONT', back: 'BACK', off: 'CAM OFF' };
-type WizardStep = 'welcome' | 'layout' | 'customize' | 'capture' | 'done' | 'off';
+type WizardStep = 'welcome' | 'mode' | 'layout' | 'customize' | 'capture' | 'done' | 'off';
 
 function initialWizardStep(): WizardStep {
   if (typeof window === 'undefined') return 'welcome';
@@ -246,11 +247,12 @@ export const GuestDisplayScreen: React.FC = () => {
     customAttackDescription: 'Raise your champagne glass. Flip a coin. If heads, this attack does 40 more damage for each guest cheering at the table.',
     flavorText: 'You may play only 1 Supporter card during your turn.',
     sequenceNumber: '001/150',
-    weddingDate: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_wedding_date')) || '11.05.2026',
+    weddingDate: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_wedding_date')) || `${new Date().getFullYear()}.${String(new Date().getMonth() + 1).padStart(2, '0')}.${String(new Date().getDate()).padStart(2, '0')}`,
     coupleNames: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_couple_names')) || 'Sarah & David Wedding',
     illusLine: (typeof window !== 'undefined' ? localStorage.getItem('pokebooth_illus_line') : null) ?? 'Illus. PokéBooth',
     footerDate: '',
     eventLogoUrl: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_event_logo')) || null,
+    boosterPackArtworkUrl: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_booster_pack_artwork')) || null,
     photoUrl: null,
     photoFilename: null,
     photoTransform: { zoom: 1.0, panX: 0, panY: 0, rotation: 0 },
@@ -1779,7 +1781,7 @@ export const GuestDisplayScreen: React.FC = () => {
 
         {/* Center: Compact Wedding Logo / Banner + Step Progress Pills (Welcome hero renders centered in <main>) */}
         <div className="justify-self-center flex flex-col items-center gap-2 sm:gap-2.5 min-w-0 max-w-[78vw]">
-          {wizardStep !== 'welcome' && (
+          {wizardStep !== 'welcome' && wizardStep !== 'mode' && (
             cardState.eventLogoUrl ? (
               <div className="flex flex-col items-center gap-1.5 sm:gap-2">
                 <img
@@ -2097,7 +2099,7 @@ export const GuestDisplayScreen: React.FC = () => {
 
       {/* CENTER STAGE: SCALED 300 DPI CARD VIEW (hidden on Welcome so the animated meadow background shines!) */}
       <main className="relative z-10 flex-1 min-h-0 min-w-0 w-full h-full flex flex-col items-center justify-center px-3 sm:px-6 overflow-hidden">
-        {wizardStep === 'welcome' ? (
+        {wizardStep === 'welcome' || wizardStep === 'mode' ? (
           <div
             className={`w-full flex flex-col items-center justify-center z-20 ${
               isFullscreen
@@ -2151,11 +2153,11 @@ export const GuestDisplayScreen: React.FC = () => {
               </div>
             )}
 
-            <button
+            {wizardStep === 'welcome' ? <button
               type="button"
               onClick={() => {
                 if (soundEnabled) playTone(880, 0.1);
-                setWizardStep('layout');
+                setWizardStep('mode');
               }}
               className={`mt-2 sm:mt-4 bg-red-600 hover:bg-red-500 active:translate-x-1 active:translate-y-1 active:shadow-none text-white tracking-wider uppercase rounded-3xl border-4 border-black outline-2 outline-[#ffcb05] shadow-[6px_6px_0_#000] flex items-center justify-center gap-3.5 cursor-pointer transition-all leading-none ${
                 isFullscreen
@@ -2165,7 +2167,20 @@ export const GuestDisplayScreen: React.FC = () => {
             >
               <Sparkles className={`${isFullscreen ? 'w-7 h-7 xl:w-8 xl:h-8' : 'w-5 h-5 sm:w-6 sm:h-6'} text-[#ffcb05] shrink-0`} />
               <span>▶ TAP TO START</span>
-            </button>
+            </button> : (
+              <div className="w-full max-w-2xl grid grid-cols-1 sm:grid-cols-2 gap-4 mt-3">
+                <button type="button" onClick={() => { if (soundEnabled) playTone(740, 0.08); setWizardStep('layout'); }} className="min-h-28 sm:min-h-36 rounded-3xl border-4 border-black outline-2 outline-[#ffcb05] bg-sky-700/95 hover:bg-sky-600 text-white shadow-[6px_6px_0_#000] flex flex-col items-center justify-center gap-2 cursor-pointer">
+                  <LayoutGrid className="w-8 h-8 text-[#ffcb05]" />
+                  <span className="text-sm sm:text-base font-black uppercase tracking-wider">Choose a Style</span>
+                  <span className="text-[10px] sm:text-xs text-sky-100">Browse the card designs</span>
+                </button>
+                {cardState.enablePackOpening !== false && availableTemplates.length > 1 && <button type="button" onClick={() => { if (soundEnabled) playTone(880, 0.08); setWizardStep('layout'); setIsPackModalOpen(true); }} className="min-h-28 sm:min-h-36 rounded-3xl border-4 border-black outline-2 outline-[#ffcb05] bg-purple-700/95 hover:bg-purple-600 text-white shadow-[6px_6px_0_#000] flex flex-col items-center justify-center gap-2 cursor-pointer">
+                  <Sparkles className="w-8 h-8 text-[#ffcb05]" />
+                  <span className="text-sm sm:text-base font-black uppercase tracking-wider">Mystery Pack</span>
+                  <span className="text-[10px] sm:text-xs text-purple-100">Rip a pack for a surprise style</span>
+                </button>}
+              </div>
+            )}
           </div>
         ) : (
         /* Card Stage Container (Measures exact remaining height below Header) */
@@ -2515,7 +2530,7 @@ export const GuestDisplayScreen: React.FC = () => {
       )}
 
       {/* BOTTOM ACTION & RETRO 8-BIT SHUTTER BAR (hidden on Welcome & in landscape 3-pose review) */}
-      {wizardStep !== 'welcome' && !(isReviewingPhoto && !isPortrait && burstShots.length > 1) && (
+      {wizardStep !== 'welcome' && wizardStep !== 'mode' && !(isReviewingPhoto && !isPortrait && burstShots.length > 1) && (
       <footer
         className={`w-full shrink-0 z-40 px-3 sm:px-6 pb-3 sm:pb-4 pt-1 flex items-center justify-center transition-all duration-300 ${
           showControls ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'
@@ -2531,19 +2546,6 @@ export const GuestDisplayScreen: React.FC = () => {
               <ArrowLeft className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">BACK</span>
             </button>
-            {cardState.enablePackOpening !== false && availableTemplates.length > 1 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (soundEnabled) playTone(880, 0.08);
-                  setIsPackModalOpen(true);
-                }}
-                className="flex-1 h-12 sm:h-14 px-3 sm:px-5 bg-purple-600 hover:bg-purple-500 text-white text-[9px] sm:text-xs uppercase rounded-2xl border-4 border-black shadow-[4px_4px_0_#000] flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4 text-[#ffcb05] shrink-0" />
-                <span className="truncate">MYSTERY PACK</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={handleAdvanceFromLayout}

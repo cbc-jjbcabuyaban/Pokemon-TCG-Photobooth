@@ -126,10 +126,12 @@ export interface CardState {
   partnerPokemonId?: number; // Official Pokédex ID for guest's partner Pokémon
   chromaKey?: ChromaKeyConfig;
   enablePackOpening?: boolean; // Allow guests to open a mystery booster pack for a random card layout on the 2nd screen
+  boosterPackArtworkUrl?: string | null;
+  cardBackArtworkUrl?: string | null;
   pokemonEnergyType?: PokemonEnergyType; // Selectable Energy Type & card hue for the Basic Pokémon (basic_sv) layout
 }
 
-export type PrintQueueStatus = 'waiting' | 'printed' | 'claimed';
+export type PrintQueueStatus = 'waiting' | 'printed' | 'claimed' | 'failed';
 
 export interface PrintQueueEntry {
   id: string;
@@ -143,6 +145,8 @@ export interface PrintQueueEntry {
   createdAt: number;
   printedAt?: number;
   claimedAt?: number;
+  failedAt?: number;
+  failureReason?: string;
 }
 
 export interface RenderedCardRecord {

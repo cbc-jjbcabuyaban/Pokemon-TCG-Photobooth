@@ -43,9 +43,10 @@ const TEMPLATES_OVERLAYS_DIR = path.resolve(TEMPLATES_DIR, 'overlays');
 const WIFI_CONFIG_PATH = path.resolve(DATA_DIR, 'wifi_config.json');
 const COUNTER_PATH = path.resolve(DATA_DIR, 'card_counter.json');
 const PRINT_QUEUE_PATH = path.resolve(DATA_DIR, 'print_queue.json');
+const PRINT_QUEUE_PAUSED_PATH = path.resolve(DATA_DIR, 'print_queue_paused.json');
 const MAX_PRINT_COPIES = 9;
 
-type PrintQueueStatus = 'waiting' | 'printed' | 'claimed';
+type PrintQueueStatus = 'waiting' | 'printed' | 'claimed' | 'failed';
 
 interface PrintQueueEntry {
   id: string;
@@ -59,6 +60,8 @@ interface PrintQueueEntry {
   createdAt: number;
   printedAt?: number;
   claimedAt?: number;
+  failedAt?: number;
+  failureReason?: string;
 }
 
 function readPrintQueue(): PrintQueueEntry[] {
@@ -76,6 +79,22 @@ function writePrintQueue(entries: PrintQueueEntry[]) {
     fs.writeFileSync(PRINT_QUEUE_PATH, JSON.stringify(entries, null, 2));
   } catch (err) {
     console.warn('Could not persist print_queue.json:', err);
+  }
+}
+
+function readPrintQueuePaused(): boolean {
+  try {
+    return JSON.parse(fs.readFileSync(PRINT_QUEUE_PAUSED_PATH, 'utf-8')) === true;
+  } catch {
+    return false;
+  }
+}
+
+function writePrintQueuePaused(paused: boolean) {
+  try {
+    fs.writeFileSync(PRINT_QUEUE_PAUSED_PATH, JSON.stringify(paused));
+  } catch (err) {
+    console.warn('Could not persist print_queue_paused.json:', err);
   }
 }
 const CERTS_DIR = path.resolve(DATA_DIR, 'certs');
@@ -640,6 +659,22 @@ app.get('/api/photos/list', (_req: Request, res: Response) => {
   }
 });
 
+// Clear incoming/test images only. Finished cards, card metadata and print jobs stay untouched.
+app.delete('/api/photos/testing', (_req: Request, res: Response) => {
+  try {
+    const imageExtensions = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.svg']);
+    const filenames = fs.readdirSync(INCOMING_DIR).filter((filename) => imageExtensions.has(path.extname(filename).toLowerCase()));
+    for (const filename of filenames) {
+      const fullPath = path.join(INCOMING_DIR, filename);
+      if (fs.statSync(fullPath).isFile()) fs.unlinkSync(fullPath);
+    }
+    latestPhoto = null;
+    res.json({ success: true, cleared: filenames.length });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // SSE endpoint for instant photo detection
 app.get('/api/photos/stream', (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'text/event-stream');
@@ -1070,11 +1105,33 @@ app.post('/api/cards/update/:filename', (req: Request, res: Response) => {
 // PRINT QUEUE: guests confirm copies from their phone; the master screen plots them into the sheet grid
 // -------------------------------------------------------------
 app.get('/api/print-queue', (_req: Request, res: Response) => {
-  res.json({ entries: readPrintQueue() });
+  res.json({ entries: readPrintQueue(), paused: readPrintQueuePaused() });
+});
+
+app.post('/api/print-queue/pause', (req: Request, res: Response) => {
+  const paused = req.body?.paused === true;
+  writePrintQueuePaused(paused);
+  res.json({ success: true, paused });
+});
+
+app.post('/api/print-queue/reorder', (req: Request, res: Response) => {
+  const ids: string[] = Array.isArray(req.body?.ids) ? (req.body.ids as unknown[]).map((id: unknown) => String(id)) : [];
+  const entries = readPrintQueue();
+  const waiting = entries.filter((e) => e.status === 'waiting').sort((a, b) => a.createdAt - b.createdAt);
+  const waitingById = new Map(waiting.map((entry) => [entry.id, entry]));
+  const reordered: PrintQueueEntry[] = ids.map((id: string) => waitingById.get(id)).filter((entry: PrintQueueEntry | undefined): entry is PrintQueueEntry => Boolean(entry));
+  for (const entry of waiting) if (!ids.includes(entry.id)) reordered.push(entry);
+  let index = 0;
+  const next = entries.map((entry) => entry.status === 'waiting' ? reordered[index++] : entry);
+  writePrintQueue(next);
+  res.json({ success: true, entries: next });
 });
 
 app.post('/api/print-queue', (req: Request, res: Response) => {
   try {
+    if (readPrintQueuePaused()) {
+      return res.status(423).json({ error: 'The print queue is paused. Please ask the booth attendant for help.' });
+    }
     const safeFilename = path.basename(String(req.body?.filename || ''));
     if (!safeFilename || !fs.existsSync(path.join(RENDERED_DIR, safeFilename))) {
       return res.status(404).json({ error: 'Card not found' });
@@ -1150,7 +1207,7 @@ app.post('/api/print-queue/consume', (req: Request, res: Response) => {
 app.post('/api/print-queue/:id/status', (req: Request, res: Response) => {
   try {
     const status = String(req.body?.status || '') as PrintQueueStatus;
-    if (!['waiting', 'printed', 'claimed'].includes(status)) {
+    if (!['waiting', 'printed', 'claimed', 'failed'].includes(status)) {
       return res.status(400).json({ error: 'Invalid status' });
     }
     const entries = readPrintQueue();
@@ -1163,8 +1220,13 @@ app.post('/api/print-queue/:id/status', (req: Request, res: Response) => {
     } else if (status === 'claimed') {
       entry.remaining = 0;
       entry.claimedAt = Date.now();
+    } else if (status === 'failed') {
+      entry.failedAt = Date.now();
+      entry.failureReason = String(req.body?.reason || 'Printing failed').slice(0, 240);
     } else {
       entry.remaining = entry.copies;
+      delete entry.failedAt;
+      delete entry.failureReason;
     }
     writePrintQueue(entries);
     res.json({ success: true, entry });

@@ -356,6 +356,10 @@ export const GuestCardEditorScreen: React.FC<GuestCardEditorScreenProps> = ({ fi
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
+        if (res.status === 423) {
+          setQueueError(errData.error || 'The print queue is paused. Please ask the booth attendant for help.');
+          return;
+        }
         if (res.status === 409 && errData.entry) {
           setAlreadyQueuedEntry(errData.entry);
         }
@@ -461,6 +465,7 @@ export const GuestCardEditorScreen: React.FC<GuestCardEditorScreenProps> = ({ fi
             photoImage={photoImage}
             videoElement={null}
             onUpdateTransform={handleCanvasDragTransform}
+            onResetCrop={handleResetPhoto}
             renderCanvasRef={renderCanvasRef}
           />
         </div>
@@ -893,8 +898,9 @@ export const GuestCardEditorScreen: React.FC<GuestCardEditorScreenProps> = ({ fi
         <div className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-3xl bg-[#121827] border border-white/15 p-5 space-y-4 shadow-2xl">
             <div className="text-center space-y-1">
+              <p className="text-[10px] uppercase tracking-widest text-amber-300">Step 2 of 2 · Review &amp; confirm</p>
               <h2 className="text-base font-bold text-[#ffcb05]">
-                {isMultipleCopiesAllowed ? 'How many copies?' : 'Confirm Print (1 Copy)'}
+                {isMultipleCopiesAllowed ? 'Review and choose copies' : 'Review your print'}
               </h2>
               <p className="text-xs text-zinc-400">
                 {isCheckingPeople
@@ -903,6 +909,15 @@ export const GuestCardEditorScreen: React.FC<GuestCardEditorScreenProps> = ({ fi
                   ? `Group photo (${detectedPeople} people detected) — up to ${maxAllowedCopies} copies allowed.`
                   : 'Solo photo (1 person) — limited to 1 printed copy. Multiple copies are for groups of 2+.'}
               </p>
+            </div>
+
+            <div className="flex items-center gap-3 rounded-xl bg-black/25 border border-white/10 p-2.5">
+              <img src={savedImageUrl || payload?.imageUrl} alt="Preview of your card" className="w-14 h-20 rounded-lg object-cover bg-slate-900 border border-white/15" />
+              <div className="min-w-0 text-left">
+                <p className="text-xs font-bold text-white truncate">{cardState.guestName || 'Your card'}</p>
+                <p className="text-[10px] text-zinc-400">Check your card, then confirm the number of copies.</p>
+                {hasUnsavedChanges && <p className="text-[10px] text-amber-300 mt-1">Your latest edits will be saved before printing.</p>}
+              </div>
             </div>
 
             <div className="flex items-center justify-center gap-5">
@@ -952,7 +967,7 @@ export const GuestCardEditorScreen: React.FC<GuestCardEditorScreenProps> = ({ fi
                 className="py-3 rounded-xl bg-[#ffcb05] hover:bg-amber-300 text-slate-950 text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
                 {isQueuing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                <span>{isQueuing ? 'Sending…' : `Confirm ${copies}`}</span>
+                <span>{isQueuing ? 'Sending…' : `Confirm ${Math.min(copies, maxAllowedCopies)} ${Math.min(copies, maxAllowedCopies) === 1 ? 'copy' : 'copies'}`}</span>
               </button>
             </div>
           </div>

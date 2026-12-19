@@ -12,6 +12,7 @@ import { CardCanvas } from './components/CardCanvas';
 import { OperatorPanel } from './components/OperatorPanel';
 import { PrintModal } from './components/PrintModal';
 import { PrintLayoutModal } from './components/PrintLayoutModal';
+import { SessionSummaryModal } from './components/SessionSummaryModal';
 import { RecentGallery } from './components/RecentGallery';
 import { HotfolderStatus } from './components/HotfolderStatus';
 import { SetupGuideModal } from './components/SetupGuideModal';
@@ -153,7 +154,7 @@ export default function App() {
     customAttackDescription: 'Raise your champagne glass. Flip a coin. If heads, this attack does 40 more damage for each guest cheering at the table.',
     flavorText: 'You may play only 1 Supporter card during your turn.',
     sequenceNumber: '001/150',
-    weddingDate: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_wedding_date')) || '11.05.2026',
+    weddingDate: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_wedding_date')) || `${new Date().getFullYear()}.${String(new Date().getMonth() + 1).padStart(2, '0')}.${String(new Date().getDate()).padStart(2, '0')}`,
     coupleNames: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_couple_names')) || 'Sarah & David Wedding',
     illusLine: (typeof window !== 'undefined' ? localStorage.getItem('pokebooth_illus_line') : null) ?? 'Illus. PokéBooth',
     footerDate: '',
@@ -178,7 +179,9 @@ export default function App() {
     isFlashing: false,
     cameraDeviceId: null,
     chromaKey: DEFAULT_CHROMA_KEY_CONFIG,
-    enablePackOpening: (typeof window !== 'undefined' ? localStorage.getItem('pokebooth_enable_pack_opening') : null) !== 'false'
+    enablePackOpening: (typeof window !== 'undefined' ? localStorage.getItem('pokebooth_enable_pack_opening') : null) !== 'false',
+    boosterPackArtworkUrl: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_booster_pack_artwork')) || null,
+    cardBackArtworkUrl: (typeof window !== 'undefined' && localStorage.getItem('pokebooth_card_back_artwork')) || null
   });
 
   const [photoImage, setPhotoImage] = useState<HTMLImageElement | null>(null);
@@ -191,7 +194,9 @@ export default function App() {
   const [isGuestScreenConnected, setIsGuestScreenConnected] = useState<boolean>(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
   const [isPrintLayoutModalOpen, setIsPrintLayoutModalOpen] = useState<boolean>(false);
+  const [isSessionSummaryOpen, setIsSessionSummaryOpen] = useState(false);
   const [printQueue, setPrintQueue] = useState<PrintQueueEntry[]>([]);
+  const [printQueuePaused, setPrintQueuePaused] = useState(false);
 
   const fetchPrintQueue = useCallback(async () => {
     try {
@@ -200,6 +205,7 @@ export default function App() {
       if (res.ok && contentType && contentType.includes('application/json')) {
         const data = await res.json();
         setPrintQueue(Array.isArray(data.entries) ? data.entries : []);
+        setPrintQueuePaused(data.paused === true);
       }
     } catch {
       // Ignore transient network glitches
@@ -216,6 +222,14 @@ export default function App() {
   const waitingPrintCopies = printQueue
     .filter((e) => e.status === 'waiting')
     .reduce((sum, e) => sum + e.remaining, 0);
+  const sessionSummary = {
+    startedAt: SESSION_STARTED_AT,
+    cardsSaved: recentCards.filter((card) => card.timestamp >= SESSION_STARTED_AT).length,
+    printRequests: printQueue.filter((entry) => entry.createdAt >= SESSION_STARTED_AT).length,
+    copiesPrinted: printQueue.filter((entry) => entry.printedAt && entry.printedAt >= SESSION_STARTED_AT).reduce((sum, entry) => sum + entry.copies, 0),
+    copiesWaiting: waitingPrintCopies,
+    failedJobs: printQueue.filter((entry) => entry.status === 'failed').length
+  };
   const [isGuideModalOpen, setIsGuideModalOpen] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isSimulating, setIsSimulating] = useState<boolean>(false);
@@ -596,6 +610,14 @@ export default function App() {
       }
       if (partial.enablePackOpening !== undefined) {
         localStorage.setItem('pokebooth_enable_pack_opening', String(partial.enablePackOpening));
+      }
+      if (partial.boosterPackArtworkUrl !== undefined) {
+        if (partial.boosterPackArtworkUrl) localStorage.setItem('pokebooth_booster_pack_artwork', partial.boosterPackArtworkUrl);
+        else localStorage.removeItem('pokebooth_booster_pack_artwork');
+      }
+      if (partial.cardBackArtworkUrl !== undefined) {
+        if (partial.cardBackArtworkUrl) localStorage.setItem('pokebooth_card_back_artwork', partial.cardBackArtworkUrl);
+        else localStorage.removeItem('pokebooth_card_back_artwork');
       }
     } catch {}
     setCardState((prev) => ({ ...prev, ...partial }));
@@ -1356,6 +1378,45 @@ export default function App() {
     handleUpdateState({ eventLogoUrl: null });
   }, [handleUpdateState]);
 
+  const handleBoosterArtworkFile = useCallback(async (file: File) => {
+    if (!file.type.startsWith('image/')) return;
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file);
+    });
+    const image = new Image();
+    image.onload = async () => {
+      const scale = Math.min(1, 1200 / Math.max(image.width, image.height));
+      const canvas = document.createElement('canvas'); canvas.width = Math.round(image.width * scale); canvas.height = Math.round(image.height * scale);
+      canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const compact = canvas.toDataURL('image/jpeg', 0.88);
+      try {
+        const res = await fetch('/api/templates/upload-overlay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dataUrl: compact, filename: 'booster_pack.jpg' }) });
+        const data = res.ok ? await res.json() : null;
+        handleUpdateState({ boosterPackArtworkUrl: data?.url || compact });
+      } catch {
+        handleUpdateState({ boosterPackArtworkUrl: compact });
+      }
+    };
+    image.src = dataUrl;
+  }, [handleUpdateState]);
+
+  const handleCardBackFile = useCallback(async (file: File) => {
+    if (!file.type.startsWith('image/')) return;
+    const dataUrl = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
+    const image = new Image();
+    image.onload = async () => {
+      const scale = Math.min(1, 1800 / Math.max(image.width, image.height));
+      const canvas = document.createElement('canvas'); canvas.width = Math.round(image.width * scale); canvas.height = Math.round(image.height * scale);
+      canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
+      try {
+        const res = await fetch('/api/templates/upload-overlay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dataUrl: canvas.toDataURL('image/jpeg', 0.92), filename: 'card_back.jpg' }) });
+        const data = res.ok ? await res.json() : null;
+        if (data?.url) handleUpdateState({ cardBackArtworkUrl: data.url });
+      } catch {}
+    };
+    image.src = dataUrl;
+  }, [handleUpdateState]);
+
   const handleClearPhoto = useCallback(() => {
     setPhotoImage(null);
     setCardState((prev) => {
@@ -1370,6 +1431,15 @@ export default function App() {
       };
     });
   }, []);
+
+  const handleClearTestPhotos = useCallback(async () => {
+    const response = await fetch('/api/photos/testing', { method: 'DELETE' });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'Could not clear incoming test images.');
+    setTotalPhotosCount(0);
+    handleClearPhoto();
+    return Number(result.cleared) || 0;
+  }, [handleClearPhoto]);
 
   // Latest values for the sync listener below, so it can stay subscribed once
   // instead of reconnecting on every state change.
@@ -1507,6 +1577,8 @@ export default function App() {
         onOpenGuestDisplayModal={() => setIsGuestDisplayModalOpen(true)}
         isGuestScreenConnected={isGuestScreenConnected}
         isSimulating={isSimulating}
+        onOpenSessionSummary={() => setIsSessionSummaryOpen(true)}
+        onClearTestPhotos={handleClearTestPhotos}
       />
 
       {/* Main Studio Workspace */}
@@ -1519,6 +1591,7 @@ export default function App() {
             photoImage={photoImage}
             videoElement={isUsingSimulatedStream ? simCanvasRef.current : videoRef.current}
             onUpdateTransform={handleUpdateTransform}
+            onResetCrop={handleResetCrop}
             renderCanvasRef={renderCanvasRef}
           />
 
@@ -1558,6 +1631,8 @@ export default function App() {
             onRestoreTemplates={handleRestoreTemplates}
             onRemovePhotoBackground={handleApplyPhotoBackgroundRemoval}
             onUploadEventLogo={handleEventLogoFile}
+            onUploadBoosterArtwork={handleBoosterArtworkFile}
+            onUploadCardBack={handleCardBackFile}
             onRemoveEventLogo={handleRemoveEventLogo}
             isRemovingPhotoBg={isRemovingPhotoBg}
             backdropSlot={
@@ -1614,8 +1689,13 @@ export default function App() {
         recentCards={recentCards}
         onRefreshCards={fetchRecentCards}
         queueEntries={printQueue}
+        cardBackArtworkUrl={cardState.cardBackArtworkUrl}
+        printQueuePaused={printQueuePaused}
+        onPrintQueuePausedChange={setPrintQueuePaused}
         onRefreshQueue={fetchPrintQueue}
       />
+
+      <SessionSummaryModal isOpen={isSessionSummaryOpen} onClose={() => setIsSessionSummaryOpen(false)} summary={sessionSummary} />
 
       <SetupGuideModal
         isOpen={isGuideModalOpen}

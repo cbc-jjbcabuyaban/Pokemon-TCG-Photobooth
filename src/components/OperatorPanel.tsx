@@ -28,6 +28,8 @@ interface OperatorPanelProps {
   backdropSlot?: React.ReactNode;
   onUploadEventLogo?: (file: File) => void;
   onRemoveEventLogo?: () => void;
+  onUploadBoosterArtwork?: (file: File) => void;
+  onUploadCardBack?: (file: File) => void;
 }
 
 export const OperatorPanel: React.FC<OperatorPanelProps> = ({
@@ -48,7 +50,9 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
   isRemovingPhotoBg = false,
   backdropSlot,
   onUploadEventLogo,
-  onRemoveEventLogo
+  onRemoveEventLogo,
+  onUploadBoosterArtwork,
+  onUploadCardBack
 }) => {
   const [activeTab, setActiveTab] = useState<'card' | 'photo'>('card');
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -127,7 +131,7 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
                     type="text"
                     value={cardState.weddingDate}
                     onChange={(e) => onUpdateState({ weddingDate: e.target.value })}
-                    placeholder="11.05.2026"
+                    placeholder="YYYY.MM.DD"
                     maxLength={24}
                     className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 focus:border-amber-400/80 rounded-lg text-sm font-mono tabular-nums text-white placeholder-zinc-600 focus:outline-none transition-colors"
                   />
@@ -291,7 +295,7 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
                       type="text"
                       value={cardState.footerDate ?? ''}
                       onChange={(e) => onUpdateState({ footerDate: e.target.value })}
-                      placeholder={cardState.weddingDate || '11.05.2026'}
+                      placeholder={cardState.weddingDate || 'YYYY.MM.DD'}
                       title="Leave empty to use the Event Date"
                       maxLength={24}
                       className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 focus:border-amber-400/80 rounded-lg text-sm font-mono tabular-nums text-white placeholder-zinc-600 focus:outline-none transition-colors"
@@ -580,6 +584,7 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
               )}
 
               {templates.length > 1 && (
+                <div className="space-y-2">
                 <label className="flex items-center justify-between gap-3 pt-2 border-t border-zinc-800/70 cursor-pointer select-none">
                   <div className="space-y-0.5">
                     <span className="text-xs font-medium text-zinc-200 block">
@@ -596,6 +601,54 @@ export const OperatorPanel: React.FC<OperatorPanelProps> = ({
                     className="accent-amber-400 w-4 h-4 shrink-0 cursor-pointer"
                   />
                 </label>
+                <div className="pt-2 border-t border-zinc-800/70 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-medium text-zinc-200" htmlFor="booster-pack-artwork">
+                      Booster Pack Cover Design
+                    </label>
+                    {cardState.boosterPackArtworkUrl && (
+                      <button
+                        type="button"
+                        onClick={() => onUpdateState({ boosterPackArtworkUrl: null })}
+                        className="text-[10px] text-rose-300 hover:text-rose-200 cursor-pointer"
+                      >
+                        Reset to default
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {cardState.boosterPackArtworkUrl && (
+                      <img
+                        src={cardState.boosterPackArtworkUrl}
+                        alt="Booster pack cover preview"
+                        className="w-11 h-16 object-cover rounded-lg border border-zinc-700 shrink-0 bg-zinc-900"
+                      />
+                    )}
+                    <div className="flex-1 min-w-0 space-y-1.5">
+                      <input
+                        id="booster-pack-artwork"
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) onUploadBoosterArtwork?.(file);
+                          e.currentTarget.value = '';
+                        }}
+                        className="block w-full text-[11px] text-zinc-400 file:mr-2 file:rounded-md file:border-0 file:bg-amber-400 hover:file:bg-amber-300 file:px-2.5 file:py-1.5 file:text-[11px] file:font-bold file:text-black file:cursor-pointer"
+                      />
+                      <p className="text-[10px] text-zinc-500">
+                        Upload any photo to wrap onto the 3D foil booster pack.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div className="pt-2 border-t border-zinc-800/70 space-y-2">
+                  <label className="block text-xs font-medium text-zinc-200" htmlFor="card-back-artwork">Back of card artwork</label>
+                  <input id="card-back-artwork" type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { const file = e.target.files?.[0]; if (file) onUploadCardBack?.(file); e.currentTarget.value = ''; }} className="block w-full text-[11px] text-zinc-400 file:mr-2 file:rounded-md file:border-0 file:bg-amber-400 file:px-2 file:py-1.5 file:text-[11px] file:font-bold file:text-black" />
+                  <p className="text-[10px] text-zinc-500">The uploaded back prints on a second, aligned duplex page.</p>
+                  {cardState.cardBackArtworkUrl && <button type="button" onClick={() => onUpdateState({ cardBackArtworkUrl: null })} className="text-[10px] text-rose-300 cursor-pointer">Remove back artwork</button>}
+                </div>
+                </div>
               )}
             </div>
           </>

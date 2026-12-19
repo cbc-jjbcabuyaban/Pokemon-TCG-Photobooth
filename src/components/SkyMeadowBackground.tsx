@@ -188,7 +188,9 @@ const WALK_VISITORS = [
   { id: 'oshawott', src: '/backgrounds/walk_oshawott.png?v=2', walkFrames: 4, idleFrames: 8 },
   // Gen 6
   { id: 'chespin', src: '/backgrounds/walk_chespin.png?v=2', walkFrames: 4, idleFrames: 8 },
-  { id: 'fennekin', src: '/backgrounds/walk_fennekin.png?v=2', walkFrames: 4, idleFrames: 8 },
+  // Fennekin's final sheet cells contain clipped ear/tuft pixels from neighboring poses.
+  // Reuse its clean walk cycle on exit instead of sampling those cells.
+  { id: 'fennekin', src: '/backgrounds/walk_fennekin.png?v=3', walkFrames: 4, idleFrames: 8, cleanExitFrames: true },
   { id: 'froakie', src: '/backgrounds/walk_froakie.png?v=2', walkFrames: 4, idleFrames: 8 },
   // Gen 7
   { id: 'rowlet', src: '/backgrounds/walk_rowlet.png?v=3', walkFrames: 4, idleFrames: 8 },
@@ -594,7 +596,11 @@ export const SkyMeadowBackground: React.FC<SkyMeadowBackgroundProps> = memo(({ a
           x = v.restX + (edgeX - v.restX) * p;
           y = baseY - Math.abs(Math.sin(exitAge * Math.PI * 3.2)) * 2.5;
           const step = Math.floor(exitAge * walkFps) % spec.walkFrames;
-          frame = v.side === 0 ? leftWalkOffset + step : step; // reverse walk direction on exit
+          frame = spec.cleanExitFrames
+            ? step
+            : v.side === 0
+            ? leftWalkOffset + step
+            : step; // use clean entry poses for sheets with clipped exit cells
         }
 
         setVisitorSprite(slotIdx, v.index, frame);
